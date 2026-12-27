@@ -1,0 +1,3 @@
+-keep class com.example.bloggerstudio.data.model.** { *; }
+-keepattributes Signature
+-keepattributes *Annotation*
