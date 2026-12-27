@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
@@ -239,6 +240,8 @@ fun ItemActionsMenu(
     onPublish: () -> Unit,
     onRevert: () -> Unit,
     onDelete: () -> Unit,
+    commentCount: Int? = null,
+    onViewComments: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -273,6 +276,21 @@ fun ItemActionsMenu(
                     onClick = {
                         expanded = false
                         onShare()
+                    }
+                )
+            }
+            if (onViewComments != null) {
+                val commentLabel = if (commentCount != null && commentCount > 0) {
+                    "Komentar ($commentCount)"
+                } else {
+                    "Komentar"
+                }
+                DropdownMenuItem(
+                    text = { Text(commentLabel) },
+                    leadingIcon = { Icon(Icons.Default.Comment, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        onViewComments()
                     }
                 )
             }

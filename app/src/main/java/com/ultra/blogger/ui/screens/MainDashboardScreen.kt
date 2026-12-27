@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
@@ -75,6 +77,7 @@ import kotlinx.coroutines.launch
 fun MainDashboardScreen(
     viewModel: BloggerViewModel,
     onCreatePost: () -> Unit,
+    onOpenPreparedPostEditor: () -> Unit = onCreatePost,
     onEditPost: (Post) -> Unit,
     onCreatePage: () -> Unit,
     onEditPage: (Page) -> Unit,
@@ -86,6 +89,8 @@ fun MainDashboardScreen(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    var showAiComposer by remember { mutableStateOf(false) }
+    var showAiSettings by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.errorMessage, uiState.infoMessage) {
         val msg = uiState.errorMessage ?: uiState.infoMessage
@@ -130,37 +135,60 @@ fun MainDashboardScreen(
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            Icon(
-                                imageVector = Icons.Default.EditNote,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = uiState.selectedBlog?.name ?: "Ultra Blogger",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (!uiState.currentUserName.isNullOrBlank()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.AccountCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Spacer(modifier = Modifier.size(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = uiState.currentUserName?.takeIf { it.isNotBlank() }
+                                            ?: "Pengguna Blogger",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val profileSub = uiState.currentUserUrl?.takeIf { it.isNotBlank() }
+                                    if (profileSub != null) {
+                                        Text(
+                                            text = profileSub,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            if (uiState.selectedBlog != null) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f)
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
                                 Text(
-                                    text = uiState.currentUserName ?: "",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                    text = uiState.selectedBlog?.name ?: "Ultra Blogger",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                            } else if (!uiState.selectedBlog?.url.isNullOrBlank()) {
-                                Text(
-                                    text = uiState.selectedBlog?.url ?: "",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                val blogUrl = uiState.selectedBlog?.url?.takeIf { it.isNotBlank() }
+                                if (blogUrl != null) {
+                                    Text(
+                                        text = blogUrl,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -254,6 +282,41 @@ fun MainDashboardScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
 
+                    Text(
+                        text = "AI Composer",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
+                    )
+                    NavigationDrawerItem(
+                        icon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },
+                        label = { Text("Tulis dengan AI") },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            viewModel.clearAiComposeError()
+                            showAiComposer = true
+                        },
+                        colors = drawerItemColors,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    )
+                    NavigationDrawerItem(
+                        icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                        label = { Text("Pengaturan AI") },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            showAiSettings = true
+                        },
+                        colors = drawerItemColors,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Default.Refresh, contentDescription = null) },
                         label = { Text("Muat Ulang Data") },
@@ -361,12 +424,14 @@ fun MainDashboardScreen(
                             posts = uiState.posts,
                             blogStats = uiState.blogStats,
                             currentFilter = uiState.postFilter,
+                            currentSortOrder = uiState.postSortOrder,
                             selectedLabel = uiState.selectedLabelFilter,
                             isSearchMode = uiState.isSearchMode,
                             activeSearchQuery = uiState.activeSearchQuery,
                             hasMore = uiState.postsNextPageToken != null && !uiState.isSearchMode,
                             isLoadingMore = uiState.isLoadingMore,
                             onFilterChange = viewModel::setPostFilter,
+                            onSortOrderChange = viewModel::setPostSortOrder,
                             onLabelChange = viewModel::setLabelFilter,
                             onServerSearch = viewModel::searchPostsOnServer,
                             onClearSearch = viewModel::clearPostSearch,
@@ -380,7 +445,8 @@ fun MainDashboardScreen(
                             },
                             onSharePost = { post ->
                                 post.url?.let { url -> IntentHelper.shareTextLink(context, post.title, url) }
-                            }
+                            },
+                            onOpenPostComments = viewModel::openCommentsForPost
                         )
                         1 -> PagesScreen(
                             pages = uiState.pages,
@@ -402,6 +468,8 @@ fun MainDashboardScreen(
                             comments = uiState.comments,
                             posts = uiState.posts,
                             currentFilter = uiState.commentFilter,
+                            selectedPostTitle = uiState.commentPostTitleFilter,
+                            onClearPostFilter = viewModel::clearCommentPostFilter,
                             hasMore = uiState.commentsNextPageToken != null,
                             isLoadingMore = uiState.isLoadingMore,
                             onLoadMore = viewModel::loadMoreComments,
@@ -415,6 +483,48 @@ fun MainDashboardScreen(
                 }
             }
         }
+    }
+
+    if (showAiComposer) {
+        AiComposerDialog(
+            settings = uiState.aiSettings,
+            isProcessing = uiState.isComposingAi,
+            errorMessage = uiState.aiComposeError,
+            onClearError = viewModel::clearAiComposeError,
+            onOpenSettings = {
+                showAiComposer = false
+                showAiSettings = true
+            },
+            onCompose = { urls, text, styleSlug ->
+                viewModel.composeArticleWithAi(
+                    sourceUrls = urls,
+                    rawText = text,
+                    styleSlug = styleSlug,
+                    onDraftReady = {
+                        showAiComposer = false
+                        onOpenPreparedPostEditor()
+                    }
+                )
+            },
+            onPromptCopied = { msg ->
+                viewModel.setInfoMessage(msg)
+            },
+            onDismiss = {
+                viewModel.clearAiComposeError()
+                showAiComposer = false
+            }
+        )
+    }
+
+    if (showAiSettings) {
+        AiSettingsDialog(
+            currentSettings = uiState.aiSettings,
+            onSave = { settings ->
+                viewModel.saveAiSettings(settings)
+                showAiSettings = false
+            },
+            onDismiss = { showAiSettings = false }
+        )
     }
 }
 

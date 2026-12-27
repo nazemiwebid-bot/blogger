@@ -141,6 +141,9 @@ class MainActivity : ComponentActivity() {
                                         viewModel.prepareNewPostEditor()
                                         navController.navigate("editor/post")
                                     },
+                                    onOpenPreparedPostEditor = {
+                                        navController.navigate("editor/post")
+                                    },
                                     onEditPost = { post ->
                                         viewModel.prepareEditPostEditor(post)
                                         navController.navigate("editor/post")

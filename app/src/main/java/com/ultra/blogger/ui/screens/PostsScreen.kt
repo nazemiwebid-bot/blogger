@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -58,12 +59,14 @@ fun PostsScreen(
     posts: List<Post>,
     blogStats: BlogStats,
     currentFilter: String,
+    currentSortOrder: String,
     selectedLabel: String?,
     isSearchMode: Boolean,
     activeSearchQuery: String,
     hasMore: Boolean,
     isLoadingMore: Boolean,
     onFilterChange: (String) -> Unit,
+    onSortOrderChange: (String) -> Unit,
     onLabelChange: (String?) -> Unit,
     onServerSearch: (String) -> Unit,
     onClearSearch: () -> Unit,
@@ -73,7 +76,8 @@ fun PostsScreen(
     onRevertPost: (Post) -> Unit,
     onDeletePost: (Post, Boolean) -> Unit,
     onOpenPostExternal: (Post) -> Unit,
-    onSharePost: (Post) -> Unit
+    onSharePost: (Post) -> Unit,
+    onOpenPostComments: (Post) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf(activeSearchQuery) }
     var pendingDelete by remember { mutableStateOf<Post?>(null) }
@@ -171,6 +175,21 @@ fun PostsScreen(
                         label = { Text(label) }
                     )
                 }
+                val isPublishedSort = currentSortOrder == "PUBLISHED"
+                FilterChip(
+                    selected = isPublishedSort,
+                    onClick = {
+                        onSortOrderChange(if (isPublishedSort) "UPDATED" else "PUBLISHED")
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Default.SwapVert,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text(if (isPublishedSort) "Urut: Terbit" else "Urut: Diperbarui") }
+                )
             }
         }
 
@@ -225,8 +244,10 @@ fun PostsScreen(
                 val snippet = remember(post.content) {
                     HtmlFormatter.toPlainText(post.content)
                 }
-                val dateText = remember(post.updated, post.published) {
-                    PostStatsHelper.formatIsoDate(post.updated ?: post.published)
+                val showPublishedDate = post.status == "SCHEDULED" || currentSortOrder == "PUBLISHED"
+                val dateText = remember(post.updated, post.published, showPublishedDate) {
+                    val iso = if (showPublishedDate) (post.published ?: post.updated) else (post.updated ?: post.published)
+                    PostStatsHelper.formatIsoDate(iso)
                 }
                 val statusLabel = when (post.status) {
                     "DRAFT" -> "Draf"
@@ -267,7 +288,9 @@ fun PostsScreen(
                                 onEdit = { onEditPost(post) },
                                 onPublish = { onPublishPost(post) },
                                 onRevert = { onRevertPost(post) },
-                                onDelete = { pendingDelete = post }
+                                onDelete = { pendingDelete = post },
+                                commentCount = post.replies?.totalItems?.toIntOrNull(),
+                                onViewComments = { onOpenPostComments(post) }
                             )
                         }
 
@@ -293,7 +316,7 @@ fun PostsScreen(
 
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = if (post.status == "SCHEDULED") "Jadwal: $dateText" else "Diperbarui: $dateText",
+                            text = when { post.status == "SCHEDULED" -> "Jadwal: $dateText"; showPublishedDate -> "Terbit: $dateText"; else -> "Diperbarui: $dateText" },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

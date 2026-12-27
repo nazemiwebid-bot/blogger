@@ -13,6 +13,24 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore by preferencesDataStore(name = "blogger_studio_prefs")
 
+data class AiComposerSettings(
+    val provider: String = "gemini",
+    val geminiApiKey: String = "",
+    val openaiApiKey: String = "",
+    val claudeApiKey: String = "",
+    val deepseekApiKey: String = "",
+    val model: String = "",
+    val styleSlug: String = "journalistic",
+    val outputLanguage: String = ""
+) {
+    fun activeApiKey(): String = when (provider) {
+        "openai" -> openaiApiKey
+        "claude" -> claudeApiKey
+        "deepseek" -> deepseekApiKey
+        else -> geminiApiKey
+    }
+}
+
 data class LocalDraft(
     val title: String,
     val content: String,
@@ -28,6 +46,16 @@ class AppPreferences(private val context: Context) {
         val AUTO_LOGIN_ENABLED = booleanPreferencesKey("auto_login_enabled")
         val DRIVE_MEDIA_FOLDER_ID = stringPreferencesKey("drive_media_folder_id")
         val ACTIVE_SECTION = intPreferencesKey("active_section")
+        val POST_SORT_ORDER = stringPreferencesKey("post_sort_order")
+
+        val AI_PROVIDER = stringPreferencesKey("ai_provider")
+        val AI_KEY_GEMINI = stringPreferencesKey("ai_key_gemini")
+        val AI_KEY_OPENAI = stringPreferencesKey("ai_key_openai")
+        val AI_KEY_CLAUDE = stringPreferencesKey("ai_key_claude")
+        val AI_KEY_DEEPSEEK = stringPreferencesKey("ai_key_deepseek")
+        val AI_MODEL = stringPreferencesKey("ai_model")
+        val AI_STYLE_SLUG = stringPreferencesKey("ai_style_slug")
+        val AI_OUTPUT_LANGUAGE = stringPreferencesKey("ai_output_language")
 
         // Kunci lama yang tidak lagi dipakai — dibersihkan saat sesi diperbarui/logout.
         private val LEGACY_LAST_ACCESS_TOKEN = stringPreferencesKey("last_access_token")
@@ -70,6 +98,45 @@ class AppPreferences(private val context: Context) {
     suspend fun saveActiveSection(section: Int) {
         context.dataStore.edit { prefs ->
             prefs[ACTIVE_SECTION] = section
+        }
+    }
+
+    suspend fun getPostSortOrder(): String {
+        val raw = context.dataStore.data.firstOrNull()?.get(POST_SORT_ORDER)
+        return if (raw == "PUBLISHED") "PUBLISHED" else "UPDATED"
+    }
+
+    suspend fun savePostSortOrder(order: String) {
+        val safe = if (order == "PUBLISHED") "PUBLISHED" else "UPDATED"
+        context.dataStore.edit { prefs ->
+            prefs[POST_SORT_ORDER] = safe
+        }
+    }
+
+    suspend fun getAiComposerSettings(): AiComposerSettings {
+        val p = context.dataStore.data.firstOrNull() ?: return AiComposerSettings()
+        return AiComposerSettings(
+            provider = p[AI_PROVIDER] ?: "gemini",
+            geminiApiKey = p[AI_KEY_GEMINI].orEmpty(),
+            openaiApiKey = p[AI_KEY_OPENAI].orEmpty(),
+            claudeApiKey = p[AI_KEY_CLAUDE].orEmpty(),
+            deepseekApiKey = p[AI_KEY_DEEPSEEK].orEmpty(),
+            model = p[AI_MODEL].orEmpty(),
+            styleSlug = p[AI_STYLE_SLUG] ?: "journalistic",
+            outputLanguage = p[AI_OUTPUT_LANGUAGE].orEmpty()
+        )
+    }
+
+    suspend fun saveAiComposerSettings(settings: AiComposerSettings) {
+        context.dataStore.edit { prefs ->
+            prefs[AI_PROVIDER] = settings.provider
+            prefs[AI_KEY_GEMINI] = settings.geminiApiKey
+            prefs[AI_KEY_OPENAI] = settings.openaiApiKey
+            prefs[AI_KEY_CLAUDE] = settings.claudeApiKey
+            prefs[AI_KEY_DEEPSEEK] = settings.deepseekApiKey
+            prefs[AI_MODEL] = settings.model
+            prefs[AI_STYLE_SLUG] = settings.styleSlug
+            prefs[AI_OUTPUT_LANGUAGE] = settings.outputLanguage
         }
     }
 

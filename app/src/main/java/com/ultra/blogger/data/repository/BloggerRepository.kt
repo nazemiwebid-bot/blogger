@@ -56,7 +56,8 @@ class BloggerRepository {
     suspend fun fetchPosts(
         blogId: String,
         statusFilter: String = "ALL",
-        pageToken: String? = null
+        pageToken: String? = null,
+        orderBy: String = "UPDATED"
     ): Result<PagedResult<Post>> = safeCall {
         val statuses = when (statusFilter) {
             "LIVE" -> listOf("LIVE")
@@ -64,12 +65,25 @@ class BloggerRepository {
             "SCHEDULED" -> listOf("SCHEDULED")
             else -> listOf("LIVE", "DRAFT", "SCHEDULED")
         }
-        val resp = api.listPosts(blogId = blogId, status = statuses, pageToken = pageToken)
+        val resp = api.listPosts(
+            blogId = blogId,
+            status = statuses,
+            orderBy = orderBy,
+            pageToken = pageToken
+        )
         PagedResult(items = resp.items.orEmpty(), nextPageToken = resp.nextPageToken)
     }
 
-    suspend fun searchPosts(blogId: String, query: String): Result<List<Post>> = safeCall {
-        api.searchPosts(blogId = blogId, query = query.trim()).items.orEmpty()
+    suspend fun searchPosts(
+        blogId: String,
+        query: String,
+        orderBy: String = "UPDATED"
+    ): Result<List<Post>> = safeCall {
+        api.searchPosts(
+            blogId = blogId,
+            query = query.trim(),
+            orderBy = orderBy
+        ).items.orEmpty()
     }
 
     suspend fun savePost(
@@ -190,7 +204,8 @@ class BloggerRepository {
     suspend fun fetchComments(
         blogId: String,
         statusFilter: String = "ALL",
-        pageToken: String? = null
+        pageToken: String? = null,
+        postId: String? = null
     ): Result<PagedResult<Comment>> = safeCall {
         // Mengikuti spesifikasi resmi Blogger API v3 (lowercase).
         val statuses = when (statusFilter) {
@@ -199,7 +214,20 @@ class BloggerRepository {
             "SPAM" -> listOf("spam")
             else -> listOf("live", "pending", "spam")
         }
-        val resp = api.listCommentsByBlog(blogId = blogId, status = statuses, pageToken = pageToken)
+        val resp = if (!postId.isNullOrBlank()) {
+            api.listCommentsByPost(
+                blogId = blogId,
+                postId = postId,
+                status = statuses,
+                pageToken = pageToken
+            )
+        } else {
+            api.listCommentsByBlog(
+                blogId = blogId,
+                status = statuses,
+                pageToken = pageToken
+            )
+        }
         PagedResult(items = resp.items.orEmpty(), nextPageToken = resp.nextPageToken)
     }
 

@@ -150,6 +150,16 @@ interface BloggerApiService {
         @Query("pageToken") pageToken: String? = null
     ): CommentListResponse
 
+    @GET("blogs/{blogId}/posts/{postId}/comments")
+    suspend fun listCommentsByPost(
+        @Path("blogId") blogId: String,
+        @Path("postId") postId: String,
+        @Query("status") status: List<String>? = null,
+        @Query("fetchBodies") fetchBodies: Boolean = true,
+        @Query("maxResults") maxResults: Int = 50,
+        @Query("pageToken") pageToken: String? = null
+    ): CommentListResponse
+
     @POST("blogs/{blogId}/posts/{postId}/comments/{commentId}/approve")
     suspend fun approveComment(
         @Path("blogId") blogId: String,

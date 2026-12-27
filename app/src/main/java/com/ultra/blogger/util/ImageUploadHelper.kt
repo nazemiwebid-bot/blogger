@@ -270,9 +270,13 @@ object ImageUploadHelper {
         }
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
+        val opened = context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, bounds)
-        } ?: error("Gagal membaca file gambar dari galeri.")
+            true
+        } ?: false
+        if (!opened) {
+            error("Gagal membaca file gambar dari galeri.")
+        }
 
         val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
