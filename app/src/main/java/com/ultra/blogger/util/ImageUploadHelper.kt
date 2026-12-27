@@ -64,7 +64,7 @@ object ImageUploadHelper {
             .build()
 
         val request = Request.Builder().url(url).post(body).build()
-        client.newCall(request).execute().use { response ->
+        return client.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 error("Upload Cloudinary gagal (${response.code}): $raw")
@@ -92,7 +92,7 @@ object ImageUploadHelper {
             .post(body)
             .build()
 
-        client.newCall(request).execute().use { response ->
+        return client.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 error("Upload Imgur gagal (${response.code}): $raw")
