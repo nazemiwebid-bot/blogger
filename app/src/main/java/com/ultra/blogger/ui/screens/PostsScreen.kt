@@ -10,20 +10,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
-import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Publish
-import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Unpublished
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -128,9 +124,6 @@ fun PostsScreen(
                 val snippet = remember(post.content) {
                     Html.fromHtml(post.content, Html.FROM_HTML_MODE_COMPACT).toString().trim()
                 }
-                val contentStats = remember(post.content) {
-                    PostStatsHelper.calculate(post.content)
-                }
                 val dateText = remember(post.updated, post.published) {
                     PostStatsHelper.formatIsoDate(post.updated ?: post.published)
                 }
@@ -138,7 +131,8 @@ fun PostsScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onEditPost(post) }
+                        .clickable { onEditPost(post) },
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Row(
@@ -181,61 +175,21 @@ fun PostsScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            StatInlineItem(
-                                icon = {
-                                    Icon(
-                                        Icons.Default.Comment,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                text = "${post.replies?.totalItems ?: "0"} komentar"
-                            )
-                            StatInlineItem(
-                                icon = {
-                                    Icon(
-                                        Icons.Default.TextFields,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                text = "${PostStatsHelper.formatNumber(contentStats.wordCount)} kata"
-                            )
-                            StatInlineItem(
-                                icon = {
-                                    Icon(
-                                        Icons.Default.Schedule,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                },
-                                text = "${contentStats.readingTimeMinutes} mnt baca"
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = "Diperbarui: $dateText",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        Spacer(modifier = Modifier.height(4.dp))
-                        HorizontalDivider()
+                        Spacer(modifier = Modifier.height(6.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.End
                         ) {
                             IconButton(onClick = { onEditPost(post) }) {
-                                Icon(Icons.Default.Edit, contentDescription = "Edit & Statistik")
+                                Icon(Icons.Default.Edit, contentDescription = "Edit")
                             }
                             if (post.status == "DRAFT") {
                                 IconButton(onClick = { onPublishPost(post) }) {
@@ -343,19 +297,6 @@ private fun StatColumn(label: String, value: String) {
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-        )
-    }
-}
-
-@Composable
-private fun StatInlineItem(icon: @Composable () -> Unit, text: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        icon()
-        Spacer(modifier = Modifier.width(3.dp))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

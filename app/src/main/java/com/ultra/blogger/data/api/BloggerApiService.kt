@@ -1,6 +1,8 @@
 package com.ultra.blogger.data.api
 
+import com.ultra.blogger.data.model.Blog
 import com.ultra.blogger.data.model.BlogListResponse
+import com.ultra.blogger.data.model.BloggerUser
 import com.ultra.blogger.data.model.Comment
 import com.ultra.blogger.data.model.CommentListResponse
 import com.ultra.blogger.data.model.Page
@@ -21,11 +23,19 @@ import retrofit2.http.Query
 
 interface BloggerApiService {
 
-    // ===== BLOGS & STATS =====
+    // ===== USER & BLOGS & STATS =====
+    @GET("users/self")
+    suspend fun getMyUser(): BloggerUser
+
     @GET("users/self/blogs")
     suspend fun getMyBlogs(
         @Query("fetchUserInfo") fetchUserInfo: Boolean = true
     ): BlogListResponse
+
+    @GET("blogs/byurl")
+    suspend fun getBlogByUrl(
+        @Query("url") url: String
+    ): Blog
 
     @GET("blogs/{blogId}/pageviews")
     suspend fun getBlogPageViews(

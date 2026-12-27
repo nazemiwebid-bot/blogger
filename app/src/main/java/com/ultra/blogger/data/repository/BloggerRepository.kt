@@ -2,6 +2,7 @@ package com.ultra.blogger.data.repository
 
 import com.ultra.blogger.data.api.RetrofitClient
 import com.ultra.blogger.data.model.Blog
+import com.ultra.blogger.data.model.BloggerUser
 import com.ultra.blogger.data.model.Comment
 import com.ultra.blogger.data.model.Page
 import com.ultra.blogger.data.model.PageRequest
@@ -13,8 +14,26 @@ import com.ultra.blogger.data.model.ResourceId
 class BloggerRepository {
     private val api get() = RetrofitClient.api
 
+    suspend fun fetchCurrentUser(): Result<BloggerUser> = runCatching {
+        api.getMyUser()
+    }
+
     suspend fun fetchBlogs(): Result<List<Blog>> = runCatching {
-        api.getMyBlogs().items
+        val primary = api.getMyBlogs(fetchUserInfo = true).items.orEmpty()
+        if (primary.isNotEmpty()) {
+            primary
+        } else {
+            api.getMyBlogs(fetchUserInfo = false).items.orEmpty()
+        }
+    }
+
+    suspend fun fetchBlogByUrl(rawUrl: String): Result<Blog> = runCatching {
+        val normalized = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
+            rawUrl.trim()
+        } else {
+            "https://${rawUrl.trim()}"
+        }
+        api.getBlogByUrl(normalized)
     }
 
     suspend fun fetchPageViews(blogId: String): Result<PageViewsResponse> = runCatching {
@@ -28,7 +47,7 @@ class BloggerRepository {
             "SCHEDULED" -> listOf("SCHEDULED")
             else -> listOf("LIVE", "DRAFT", "SCHEDULED")
         }
-        api.listPosts(blogId = blogId, status = statuses).items
+        api.listPosts(blogId = blogId, status = statuses).items.orEmpty()
     }
 
     suspend fun savePost(
@@ -49,10 +68,10 @@ class BloggerRepository {
             api.insertPost(blogId = blogId, isDraft = asDraft, post = request)
         } else {
             val updated = api.updatePost(blogId = blogId, postId = postId, post = request)
-            if (!asDraft && updated.status == "DRAFT") {
-                api.publishPost(blogId = blogId, postId = postId)
-            } else {
-                updated
+            when {
+                !asDraft && updated.status == "DRAFT" -> api.publishPost(blogId = blogId, postId = postId)
+                asDraft && updated.status == "LIVE" -> api.revertPost(blogId = blogId, postId = postId)
+                else -> updated
             }
         }
     }
@@ -71,7 +90,7 @@ class BloggerRepository {
     }
 
     suspend fun fetchPages(blogId: String): Result<List<Page>> = runCatching {
-        api.listPages(blogId = blogId, status = listOf("LIVE", "DRAFT")).items
+        api.listPages(blogId = blogId, status = listOf("LIVE", "DRAFT")).items.orEmpty()
     }
 
     suspend fun savePage(
@@ -90,10 +109,10 @@ class BloggerRepository {
             api.insertPage(blogId = blogId, isDraft = asDraft, page = request)
         } else {
             val updated = api.updatePage(blogId = blogId, pageId = pageId, page = request)
-            if (!asDraft && updated.status == "DRAFT") {
-                api.publishPage(blogId = blogId, pageId = pageId)
-            } else {
-                updated
+            when {
+                !asDraft && updated.status == "DRAFT" -> api.publishPage(blogId = blogId, pageId = pageId)
+                asDraft && updated.status == "LIVE" -> api.revertPage(blogId = blogId, pageId = pageId)
+                else -> updated
             }
         }
     }
@@ -118,7 +137,7 @@ class BloggerRepository {
             "SPAM" -> listOf("SPAM")
             else -> listOf("LIVE", "PENDING", "SPAM")
         }
-        api.listCommentsByBlog(blogId = blogId, status = statuses).items
+        api.listCommentsByBlog(blogId = blogId, status = statuses).items.orEmpty()
     }
 
     suspend fun approveComment(blogId: String, postId: String, commentId: String): Result<Comment> = runCatching {

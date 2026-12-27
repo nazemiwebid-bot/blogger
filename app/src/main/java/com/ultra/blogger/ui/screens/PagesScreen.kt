@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Unpublished
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -75,13 +76,11 @@ fun PagesScreen(
             val snippet = remember(page.content) {
                 Html.fromHtml(page.content, Html.FROM_HTML_MODE_COMPACT).toString().trim()
             }
-            val stats = remember(page.content) {
-                PostStatsHelper.calculate(page.content)
-            }
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { onEditPage(page) }
+                    .clickable { onEditPage(page) },
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(
@@ -110,9 +109,9 @@ fun PagesScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "${PostStatsHelper.formatNumber(stats.wordCount)} kata • ${stats.readingTimeMinutes} mnt baca • Diperbarui ${PostStatsHelper.formatIsoDate(page.updated ?: page.published)}",
+                        text = "Diperbarui: ${PostStatsHelper.formatIsoDate(page.updated ?: page.published)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

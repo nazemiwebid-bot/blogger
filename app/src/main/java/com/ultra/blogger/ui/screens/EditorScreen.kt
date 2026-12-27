@@ -1,25 +1,25 @@
 package com.ultra.blogger.ui.screens
 
-import android.annotation.SuppressLint
-import android.webkit.WebView
-import androidx.compose.animation.AnimatedVisibility
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -27,10 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.FormatListBulleted
@@ -38,29 +35,28 @@ import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Publish
-import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,11 +68,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.ultra.blogger.ui.theme.HtmlEditorAccent
 import com.ultra.blogger.ui.theme.HtmlEditorBg
 import com.ultra.blogger.ui.theme.HtmlEditorGutterBg
@@ -85,10 +81,8 @@ import com.ultra.blogger.ui.theme.HtmlEditorText
 import com.ultra.blogger.ui.theme.HtmlEditorToolbarBg
 import com.ultra.blogger.ui.viewmodel.BloggerViewModel
 import com.ultra.blogger.util.HtmlFormatter
-import com.ultra.blogger.util.PostStatsHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun EditorScreen(
     viewModel: BloggerViewModel,
@@ -98,15 +92,23 @@ fun EditorScreen(
     val uiState by viewModel.uiState.collectAsState()
     val editor = uiState.editor
 
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var contentField by remember(editor.editingId) {
+    var selectedTab by remember(editor.sessionId) { mutableIntStateOf(0) }
+    var contentField by remember(editor.sessionId) {
         mutableStateOf(TextFieldValue(editor.content))
     }
-    var showStatsPanel by remember { mutableStateOf(true) }
     var htmlWordWrap by remember { mutableStateOf(true) }
 
-    val undoStack = remember(editor.editingId) { mutableStateListOf<String>() }
-    val redoStack = remember(editor.editingId) { mutableStateListOf<String>() }
+    val initialTitle = remember(editor.sessionId) { editor.title }
+    val initialContent = remember(editor.sessionId) { editor.content }
+    val initialLabels = remember(editor.sessionId) { editor.labelsText }
+    val hasUnsavedChanges = editor.title != initialTitle ||
+        contentField.text != initialContent ||
+        editor.labelsText != initialLabels
+    var showDiscardDialog by remember { mutableStateOf(false) }
+
+    val undoStack = remember(editor.sessionId) { mutableStateListOf<TextFieldValue>() }
+    val redoStack = remember(editor.sessionId) { mutableStateListOf<TextFieldValue>() }
+    var lastTypingSnapshotMs by remember(editor.sessionId) { mutableLongStateOf(0L) }
 
     var showImageDialog by remember { mutableStateOf(false) }
     var imageUrlInput by remember { mutableStateOf("") }
@@ -115,47 +117,67 @@ fun EditorScreen(
     var linkUrlInput by remember { mutableStateOf("") }
     var linkTextInput by remember { mutableStateOf("") }
 
-    val liveStats = remember(contentField.text) {
-        PostStatsHelper.calculate(contentField.text)
-    }
-
-    fun pushUndoSnapshot() {
-        val current = contentField.text
-        if (undoStack.lastOrNull() != current) {
-            if (undoStack.size >= 30) undoStack.removeAt(0)
-            undoStack.add(current)
+    fun pushUndoSnapshot(force: Boolean = false, snapshot: TextFieldValue = contentField) {
+        val now = System.currentTimeMillis()
+        val shouldRecord = force || (now - lastTypingSnapshotMs > 800L)
+        if (!shouldRecord) return
+        if (undoStack.lastOrNull()?.text != snapshot.text) {
+            if (undoStack.size >= 40) undoStack.removeAt(0)
+            undoStack.add(snapshot)
             redoStack.clear()
         }
+        lastTypingSnapshotMs = now
     }
 
     fun applyNewText(newText: String, cursorPos: Int) {
-        pushUndoSnapshot()
-        contentField = TextFieldValue(newText, TextRange(cursorPos.coerceIn(0, newText.length)))
+        pushUndoSnapshot(force = true)
+        val clamped = cursorPos.coerceIn(0, newText.length)
+        contentField = TextFieldValue(newText, TextRange(clamped))
         viewModel.updateEditorContent(newText)
+    }
+
+    fun onContentTyped(newValue: TextFieldValue) {
+        if (newValue.text != contentField.text) {
+            val delta = newValue.text.length - contentField.text.length
+            val isWordBreak = delta == 1 && newValue.text.getOrNull(newValue.selection.start - 1)?.let {
+                it == ' ' || it == '\n'
+            } == true
+            pushUndoSnapshot(force = isWordBreak)
+        }
+        contentField = newValue
+        viewModel.updateEditorContent(newValue.text)
     }
 
     fun undo() {
         if (undoStack.isNotEmpty()) {
-            redoStack.add(contentField.text)
+            redoStack.add(contentField)
             val prev = undoStack.removeAt(undoStack.lastIndex)
-            contentField = TextFieldValue(prev, TextRange(prev.length))
-            viewModel.updateEditorContent(prev)
+            val safeSel = TextRange(
+                prev.selection.start.coerceIn(0, prev.text.length),
+                prev.selection.end.coerceIn(0, prev.text.length)
+            )
+            contentField = prev.copy(selection = safeSel)
+            viewModel.updateEditorContent(prev.text)
         }
     }
 
     fun redo() {
         if (redoStack.isNotEmpty()) {
-            undoStack.add(contentField.text)
+            undoStack.add(contentField)
             val next = redoStack.removeAt(redoStack.lastIndex)
-            contentField = TextFieldValue(next, TextRange(next.length))
-            viewModel.updateEditorContent(next)
+            val safeSel = TextRange(
+                next.selection.start.coerceIn(0, next.text.length),
+                next.selection.end.coerceIn(0, next.text.length)
+            )
+            contentField = next.copy(selection = safeSel)
+            viewModel.updateEditorContent(next.text)
         }
     }
 
     fun wrapSelection(prefix: String, suffix: String) {
         val text = contentField.text
-        val start = contentField.selection.min
-        val end = contentField.selection.max
+        val start = contentField.selection.min.coerceIn(0, text.length)
+        val end = contentField.selection.max.coerceIn(0, text.length)
         val selected = text.substring(start, end)
         val replacement = "$prefix$selected$suffix"
         val newText = text.replaceRange(start, end, replacement)
@@ -170,10 +192,28 @@ fun EditorScreen(
         applyNewText(newText, pos + snippet.length)
     }
 
+    fun handleBack() {
+        if (hasUnsavedChanges && !editor.isSaving) {
+            showDiscardDialog = true
+        } else {
+            onNavigateBack()
+        }
+    }
+
+    BackHandler(enabled = !editor.isSaving) {
+        handleBack()
+    }
+
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             Column {
                 TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface,
+                        navigationIconContentColor = MaterialTheme.colorScheme.onSurface
+                    ),
                     title = {
                         Text(
                             text = when {
@@ -181,37 +221,39 @@ fun EditorScreen(
                                 isPage -> "Edit Halaman"
                                 editor.editingId == null -> "Postingan Baru"
                                 else -> "Edit Postingan"
-                            }
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium
                         )
                     },
                     navigationIcon = {
-                        IconButton(onClick = onNavigateBack) {
+                        IconButton(onClick = { handleBack() }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
                         }
                     },
                     actions = {
-                        OutlinedButton(
+                        TextButton(
                             onClick = { viewModel.saveEditor(isPage = isPage, asDraft = true, onSaved = onNavigateBack) },
-                            enabled = !editor.isSaving,
-                            modifier = Modifier.padding(end = 6.dp)
+                            enabled = !editor.isSaving
                         ) {
-                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
                             Text("Draf")
                         }
                         Button(
                             onClick = { viewModel.saveEditor(isPage = isPage, asDraft = false, onSaved = onNavigateBack) },
                             enabled = !editor.isSaving,
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                             modifier = Modifier.padding(end = 8.dp)
                         ) {
-                            Icon(Icons.Default.Publish, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
                             Text("Terbit")
                         }
                     }
                 )
                 if (editor.isSaving) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }
@@ -220,84 +262,16 @@ fun EditorScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .imePadding()
                 .padding(horizontal = 12.dp)
         ) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.BarChart,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (isPage) {
-                                    "Statistik Halaman (${editor.statusLabel})"
-                                } else {
-                                    "Statistik Postingan (${editor.statusLabel})"
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                        IconButton(
-                            onClick = { showStatsPanel = !showStatsPanel },
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (showStatsPanel) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = "Tampilkan/Sembunyikan Statistik"
-                            )
-                        }
-                    }
-
-                    AnimatedVisibility(visible = showStatsPanel) {
-                        Column(modifier = Modifier.padding(top = 6.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                if (!isPage) {
-                                    EditorStatBadge("Komentar", editor.commentCount)
-                                }
-                                EditorStatBadge("Kata", PostStatsHelper.formatNumber(liveStats.wordCount))
-                                EditorStatBadge("Karakter", PostStatsHelper.formatNumber(liveStats.charCount))
-                                EditorStatBadge("Baca", "${liveStats.readingTimeMinutes} mnt")
-                                EditorStatBadge("Gambar", liveStats.imageCount.toString())
-                                EditorStatBadge("Tautan", liveStats.linkCount.toString())
-                            }
-                            if (!editor.publishedAt.isNullOrBlank() || !editor.updatedAt.isNullOrBlank()) {
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = "Terbit: ${PostStatsHelper.formatIsoDate(editor.publishedAt)}  •  Diperbarui: ${PostStatsHelper.formatIsoDate(editor.updatedAt)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
             OutlinedTextField(
                 value = editor.title,
                 onValueChange = viewModel::updateEditorTitle,
                 label = { Text(if (isPage) "Judul Halaman" else "Judul Postingan") },
                 singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -314,79 +288,92 @@ fun EditorScreen(
             }
 
             Spacer(modifier = Modifier.height(8.dp))
-            TabRow(selectedTabIndex = selectedTab) {
+            TabRow(
+                selectedTabIndex = selectedTab,
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                contentColor = MaterialTheme.colorScheme.primary
+            ) {
                 Tab(selected = selectedTab == 0, onClick = { selectedTab = 0 }, text = { Text("Tulis") })
                 Tab(selected = selectedTab == 1, onClick = { selectedTab = 1 }, text = { Text("Mode HTML") })
-                Tab(selected = selectedTab == 2, onClick = { selectedTab = 2 }, text = { Text("Pratinjau") })
             }
 
             when (selectedTab) {
                 0 -> {
-                    Row(
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            .padding(top = 6.dp)
                     ) {
-                        IconButton(onClick = { undo() }, enabled = undoStack.isNotEmpty()) {
-                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
-                        }
-                        IconButton(onClick = { redo() }, enabled = redoStack.isNotEmpty()) {
-                            Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
-                        }
-                        IconButton(onClick = { wrapSelection("<b>", "</b>") }) {
-                            Icon(Icons.Default.FormatBold, contentDescription = "Tebal")
-                        }
-                        IconButton(onClick = { wrapSelection("<i>", "</i>") }) {
-                            Icon(Icons.Default.FormatItalic, contentDescription = "Miring")
-                        }
-                        IconButton(onClick = { wrapSelection("<u>", "</u>") }) {
-                            Icon(Icons.Default.FormatUnderlined, contentDescription = "Garis Bawah")
-                        }
-                        TextButton(onClick = { wrapSelection("<h2>", "</h2>\n") }) { Text("H2") }
-                        TextButton(onClick = { wrapSelection("<h3>", "</h3>\n") }) { Text("H3") }
-                        TextButton(onClick = { wrapSelection("<p>", "</p>\n") }) { Text("P") }
-                        IconButton(onClick = { showLinkDialog = true }) {
-                            Icon(Icons.Default.Link, contentDescription = "Sisipkan Link")
-                        }
-                        IconButton(onClick = { showImageDialog = true }) {
-                            Icon(Icons.Default.Image, contentDescription = "Sisipkan Gambar")
-                        }
-                        IconButton(onClick = { wrapSelection("<blockquote>", "</blockquote>\n") }) {
-                            Icon(Icons.Default.FormatQuote, contentDescription = "Kutipan")
-                        }
-                        IconButton(onClick = { insertAtCursor("<ul>\n  <li>Item 1</li>\n  <li>Item 2</li>\n</ul>\n") }) {
-                            Icon(Icons.Default.FormatListBulleted, contentDescription = "Daftar")
-                        }
-                        IconButton(onClick = { wrapSelection("<pre><code>", "</code></pre>\n") }) {
-                            Icon(Icons.Default.Code, contentDescription = "Blok Kode")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(onClick = { undo() }, enabled = undoStack.isNotEmpty()) {
+                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
+                            }
+                            IconButton(onClick = { redo() }, enabled = redoStack.isNotEmpty()) {
+                                Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
+                            }
+                            IconButton(onClick = { wrapSelection("<b>", "</b>") }) {
+                                Icon(Icons.Default.FormatBold, contentDescription = "Tebal")
+                            }
+                            IconButton(onClick = { wrapSelection("<i>", "</i>") }) {
+                                Icon(Icons.Default.FormatItalic, contentDescription = "Miring")
+                            }
+                            IconButton(onClick = { wrapSelection("<u>", "</u>") }) {
+                                Icon(Icons.Default.FormatUnderlined, contentDescription = "Garis Bawah")
+                            }
+                            TextButton(onClick = { wrapSelection("<h2>", "</h2>\n") }) { Text("H2") }
+                            TextButton(onClick = { wrapSelection("<h3>", "</h3>\n") }) { Text("H3") }
+                            TextButton(onClick = { wrapSelection("<p>", "</p>\n") }) { Text("P") }
+                            IconButton(onClick = { showLinkDialog = true }) {
+                                Icon(Icons.Default.Link, contentDescription = "Sisipkan Link")
+                            }
+                            IconButton(onClick = { showImageDialog = true }) {
+                                Icon(Icons.Default.Image, contentDescription = "Sisipkan Gambar")
+                            }
+                            IconButton(onClick = { wrapSelection("<blockquote>", "</blockquote>\n") }) {
+                                Icon(Icons.Default.FormatQuote, contentDescription = "Kutipan")
+                            }
+                            IconButton(onClick = { insertAtCursor("<ul>\n  <li>Item 1</li>\n  <li>Item 2</li>\n</ul>\n") }) {
+                                Icon(Icons.Default.FormatListBulleted, contentDescription = "Daftar")
+                            }
+                            IconButton(onClick = { wrapSelection("<pre><code>", "</code></pre>\n") }) {
+                                Icon(Icons.Default.Code, contentDescription = "Blok Kode")
+                            }
                         }
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                     OutlinedTextField(
                         value = contentField,
-                        onValueChange = {
-                            if (it.text != contentField.text) pushUndoSnapshot()
-                            contentField = it
-                            viewModel.updateEditorContent(it.text)
-                        },
+                        onValueChange = { onContentTyped(it) },
                         placeholder = { Text("Mulai menulis artikel blog Anda...") },
-                        textStyle = MaterialTheme.typography.bodyLarge,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            lineHeight = 25.sp
+                        ),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                        shape = RoundedCornerShape(bottomStart = 10.dp, bottomEnd = 10.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .padding(bottom = 10.dp)
+                            .padding(bottom = 8.dp)
                     )
                 }
 
-                1 -> {
+                else -> {
                     Spacer(modifier = Modifier.height(6.dp))
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .padding(bottom = 10.dp)
+                            .padding(bottom = 8.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(HtmlEditorBg)
                     ) {
@@ -469,20 +456,22 @@ fun EditorScreen(
                                 .weight(1f)
                                 .verticalScroll(verticalScroll)
                         ) {
-                            Text(
-                                text = lineNumbersText,
-                                color = HtmlEditorLineNum,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                                lineHeight = 20.sp,
-                                modifier = Modifier
-                                    .background(HtmlEditorGutterBg)
-                                    .padding(horizontal = 8.dp, vertical = 12.dp)
-                            )
+                            if (!htmlWordWrap) {
+                                Text(
+                                    text = lineNumbersText,
+                                    color = HtmlEditorLineNum,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 14.sp,
+                                    lineHeight = 22.sp,
+                                    modifier = Modifier
+                                        .background(HtmlEditorGutterBg)
+                                        .padding(horizontal = 8.dp, vertical = 12.dp)
+                                )
+                            }
 
                             val editorModifier = Modifier
                                 .weight(1f)
-                                .padding(horizontal = 10.dp, vertical = 12.dp)
+                                .padding(horizontal = 12.dp, vertical = 12.dp)
                                 .let { base -> if (!htmlWordWrap) base.horizontalScroll(horizontalScroll) else base }
 
                             Box(modifier = editorModifier) {
@@ -491,27 +480,21 @@ fun EditorScreen(
                                         text = "<!-- Tulis kode HTML blog Anda di sini -->",
                                         color = HtmlEditorLineNum,
                                         fontFamily = FontFamily.Monospace,
-                                        fontSize = 13.sp,
-                                        lineHeight = 20.sp
+                                        fontSize = 14.sp,
+                                        lineHeight = 22.sp
                                     )
                                 }
                                 BasicTextField(
                                     value = contentField,
-                                    onValueChange = {
-                                        if (it.text != contentField.text) pushUndoSnapshot()
-                                        contentField = it
-                                        viewModel.updateEditorContent(it.text)
-                                    },
+                                    onValueChange = { onContentTyped(it) },
                                     textStyle = TextStyle(
                                         color = HtmlEditorText,
                                         fontFamily = FontFamily.Monospace,
-                                        fontSize = 13.sp,
-                                        lineHeight = 20.sp
+                                        fontSize = 14.sp,
+                                        lineHeight = 22.sp
                                     ),
                                     cursorBrush = SolidColor(HtmlEditorAccent),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .fillMaxHeight()
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
@@ -524,13 +507,13 @@ fun EditorScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "HTML • ${if (htmlWordWrap) "Wrap ON" else "Scroll X"}",
+                                text = "HTML • ${if (htmlWordWrap) "Wrap ON" else "Scroll X + Nomor Baris"}",
                                 color = HtmlEditorAccent,
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace
                             )
                             Text(
-                                text = "Baris: ${liveStats.lineCount} | Kata: ${liveStats.wordCount} | Kar: ${liveStats.charCount}",
+                                text = "Baris: $lineCount",
                                 color = HtmlEditorLineNum,
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace
@@ -538,55 +521,25 @@ fun EditorScreen(
                         }
                     }
                 }
-
-                else -> {
-                    val htmlDoc = remember(editor.title, contentField.text) {
-                        """
-                        <!DOCTYPE html>
-                        <html>
-                        <head>
-                          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                          <style>
-                            body { font-family: -apple-system, Roboto, sans-serif; padding: 14px; line-height: 1.65; color: #1f2328; background: #ffffff; }
-                            h1 { font-size: 1.55em; margin-bottom: 0.5em; }
-                            h2, h3 { color: #24292f; margin-top: 1.2em; }
-                            img { max-width: 100%; height: auto; border-radius: 6px; margin: 8px 0; }
-                            pre { background: #1e1e2e; color: #e6edf3; padding: 12px; overflow-x: auto; border-radius: 8px; }
-                            code { font-family: monospace; }
-                            blockquote { border-left: 4px solid #ff5722; margin: 12px 0; padding: 6px 12px; color: #555; background: #fff5f2; border-radius: 4px; }
-                            table { width: 100%; border-collapse: collapse; margin: 12px 0; }
-                            th, td { border: 1px solid #d0d7de; padding: 8px; text-align: left; }
-                            th { background: #f6f8fa; }
-                            a { color: #ff5722; }
-                          </style>
-                        </head>
-                        <body>
-                          <h1>${editor.title}</h1>
-                          ${contentField.text}
-                        </body>
-                        </html>
-                        """.trimIndent()
-                    }
-                    AndroidView(
-                        factory = { context ->
-                            WebView(context).apply {
-                                settings.javaScriptEnabled = false
-                                settings.loadWithOverviewMode = true
-                                settings.useWideViewPort = true
-                            }
-                        },
-                        update = { webView ->
-                            webView.loadDataWithBaseURL(null, htmlDoc, "text/html", "UTF-8", null)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .padding(vertical = 8.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                    )
-                }
             }
         }
+    }
+
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text("Buang Perubahan?") },
+            text = { Text("Perubahan yang belum disimpan akan hilang. Simpan sebagai draf terlebih dahulu jika diperlukan.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDiscardDialog = false
+                    onNavigateBack()
+                }) { Text("Buang") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardDialog = false }) { Text("Lanjut Menulis") }
+            }
+        )
     }
 
     if (showImageDialog) {
@@ -668,23 +621,6 @@ fun EditorScreen(
             dismissButton = {
                 TextButton(onClick = { showLinkDialog = false }) { Text("Batal") }
             }
-        )
-    }
-}
-
-@Composable
-private fun EditorStatBadge(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSecondaryContainer
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.75f)
         )
     }
 }

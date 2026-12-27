@@ -2,9 +2,16 @@ package com.ultra.blogger.data.model
 
 import com.google.gson.annotations.SerializedName
 
+data class BloggerUser(
+    val kind: String? = null,
+    val id: String? = null,
+    val displayName: String? = null,
+    val url: String? = null
+)
+
 data class BlogListResponse(
     val kind: String? = null,
-    val items: List<Blog> = emptyList()
+    val items: List<Blog>? = null
 )
 
 data class Blog(
@@ -24,7 +31,7 @@ data class CountSummary(
 data class PageViewsResponse(
     val kind: String? = null,
     val blogId: String? = null,
-    val counts: List<PageViewCount> = emptyList()
+    val counts: List<PageViewCount>? = null
 )
 
 data class PageViewCount(
@@ -35,7 +42,7 @@ data class PageViewCount(
 data class PostListResponse(
     val kind: String? = null,
     val nextPageToken: String? = null,
-    val items: List<Post> = emptyList()
+    val items: List<Post>? = null
 )
 
 data class Post(
@@ -63,7 +70,7 @@ data class PostRequest(
 data class PageListResponse(
     val kind: String? = null,
     val nextPageToken: String? = null,
-    val items: List<Page> = emptyList()
+    val items: List<Page>? = null
 )
 
 data class Page(
@@ -88,7 +95,7 @@ data class PageRequest(
 data class CommentListResponse(
     val kind: String? = null,
     val nextPageToken: String? = null,
-    val items: List<Comment> = emptyList()
+    val items: List<Comment>? = null
 )
 
 data class Comment(

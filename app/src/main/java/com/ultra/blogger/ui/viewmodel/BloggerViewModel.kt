@@ -28,16 +28,12 @@ data class BlogStats(
 )
 
 data class EditorState(
+    val sessionId: Long = 0L,
     val editingId: String? = null,
     val title: String = "",
     val content: String = "",
     val labelsText: String = "",
     val isDraft: Boolean = false,
-    val statusLabel: String = "Baru",
-    val commentCount: String = "0",
-    val publishedAt: String? = null,
-    val updatedAt: String? = null,
-    val postUrl: String? = null,
     val isSaving: Boolean = false
 )
 
@@ -46,6 +42,7 @@ data class BloggerUiState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val infoMessage: String? = null,
+    val currentUserName: String? = null,
     val blogs: List<Blog> = emptyList(),
     val selectedBlog: Blog? = null,
     val blogStats: BlogStats = BlogStats(),
@@ -60,6 +57,7 @@ data class BloggerUiState(
 class BloggerViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = BloggerRepository()
     private val prefs = AppPreferences(application.applicationContext)
+    private var editorSessionCounter = 0L
 
     private val _uiState = MutableStateFlow(BloggerUiState())
     val uiState: StateFlow<BloggerUiState> = _uiState.asStateFlow()
@@ -68,15 +66,26 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
 
     fun onAccessTokenReceived(token: String) {
         RetrofitClient.setAccessToken(token)
+        loadBlogsInternal(clearTokenOnFailure = true)
+    }
+
+    fun reloadBlogs() {
+        loadBlogsInternal(clearTokenOnFailure = false)
+    }
+
+    private fun loadBlogsInternal(clearTokenOnFailure: Boolean) {
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         viewModelScope.launch {
+            val userName = repository.fetchCurrentUser().getOrNull()?.displayName
             repository.fetchBlogs().onSuccess { blogs ->
                 if (blogs.isEmpty()) {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             isAuthenticated = true,
+                            currentUserName = userName,
                             blogs = emptyList(),
+                            selectedBlog = null,
                             errorMessage = "Tidak ada blog ditemukan di akun Google ini."
                         )
                     }
@@ -87,6 +96,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                 _uiState.update {
                     it.copy(
                         isAuthenticated = true,
+                        currentUserName = userName,
                         blogs = blogs,
                         selectedBlog = chosen,
                         isLoading = false
@@ -94,11 +104,14 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                 }
                 refreshAllForSelectedBlog()
             }.onFailure { err ->
-                RetrofitClient.setAccessToken(null)
+                if (clearTokenOnFailure) {
+                    RetrofitClient.setAccessToken(null)
+                }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        isAuthenticated = false,
+                        isAuthenticated = if (clearTokenOnFailure) false else it.isAuthenticated,
+                        currentUserName = userName ?: it.currentUserName,
                         errorMessage = "Gagal memuat blog: ${err.localizedMessage}"
                     )
                 }
@@ -106,8 +119,44 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun addBlogByUrl(url: String) {
+        if (url.isBlank()) {
+            _uiState.update { it.copy(errorMessage = "Masukkan URL blog terlebih dahulu.") }
+            return
+        }
+        _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+        viewModelScope.launch {
+            repository.fetchBlogByUrl(url).onSuccess { blog ->
+                val updatedList = _uiState.value.blogs.filterNot { it.id == blog.id } + blog
+                _uiState.update {
+                    it.copy(
+                        blogs = updatedList,
+                        selectedBlog = blog,
+                        isLoading = false,
+                        infoMessage = "Blog \"${blog.name}\" berhasil dimuat."
+                    )
+                }
+                prefs.saveSelectedBlogId(blog.id)
+                refreshAllForSelectedBlog()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        errorMessage = "Gagal membuka blog dari URL tersebut: ${err.localizedMessage}"
+                    )
+                }
+            }
+        }
+    }
+
     fun selectBlog(blog: Blog) {
-        _uiState.update { it.copy(selectedBlog = blog) }
+        _uiState.update {
+            it.copy(
+                selectedBlog = blog,
+                postFilter = "ALL",
+                commentFilter = "ALL"
+            )
+        }
         viewModelScope.launch {
             prefs.saveSelectedBlogId(blog.id)
         }
@@ -115,31 +164,49 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun refreshAllForSelectedBlog() {
-        val blog = _uiState.value.selectedBlog ?: return
+        val blog = _uiState.value.selectedBlog
+        if (blog == null) {
+            reloadBlogs()
+            return
+        }
         val blogId = blog.id
+        val currentPostFilter = _uiState.value.postFilter
+        val currentCommentFilter = _uiState.value.commentFilter
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            val postsRes = repository.fetchPosts(blogId, _uiState.value.postFilter)
+            val postsRes = repository.fetchPosts(blogId, currentPostFilter)
             val pagesRes = repository.fetchPages(blogId)
-            val commentsRes = repository.fetchComments(blogId, _uiState.value.commentFilter)
+            val commentsRes = repository.fetchComments(blogId, currentCommentFilter)
             val viewsRes = repository.fetchPageViews(blogId)
 
             val posts = postsRes.getOrElse { _uiState.value.posts }
             val pages = pagesRes.getOrElse { _uiState.value.pages }
             val comments = commentsRes.getOrElse { _uiState.value.comments }
 
-            val viewsMap = viewsRes.getOrNull()?.counts
-                ?.associate { it.timeRange.lowercase() to (it.count.toLongOrNull() ?: 0L) }
-                ?: emptyMap()
+            val viewsMap = viewsRes.getOrNull()?.counts.orEmpty()
+                .associate { it.timeRange.lowercase() to (it.count.toLongOrNull() ?: 0L) }
+
+            val prevStats = _uiState.value.blogStats
+            val totalPosts = if (currentPostFilter == "ALL" && postsRes.isSuccess) {
+                posts.size
+            } else {
+                prevStats.totalPosts.takeIf { it > 0 } ?: (blog.posts?.totalItems ?: posts.size)
+            }
+            val totalPages = if (pagesRes.isSuccess) pages.size else (blog.pages?.totalItems ?: pages.size)
+            val totalComments = if (currentCommentFilter == "ALL" && commentsRes.isSuccess) {
+                comments.size
+            } else {
+                prevStats.totalComments
+            }
 
             val stats = BlogStats(
-                viewsAllTime = viewsMap["all"] ?: 0L,
-                views30Days = viewsMap["30days"] ?: 0L,
-                views7Days = viewsMap["7days"] ?: 0L,
-                totalPosts = blog.posts?.totalItems ?: posts.size,
-                totalPages = blog.pages?.totalItems ?: pages.size,
-                totalComments = comments.size,
-                isPageViewsAvailable = viewsRes.isSuccess && viewsMap.isNotEmpty()
+                viewsAllTime = viewsMap["all"] ?: prevStats.viewsAllTime,
+                views30Days = viewsMap["30days"] ?: prevStats.views30Days,
+                views7Days = viewsMap["7days"] ?: prevStats.views7Days,
+                totalPosts = totalPosts,
+                totalPages = totalPages,
+                totalComments = totalComments,
+                isPageViewsAvailable = (viewsRes.isSuccess && viewsMap.isNotEmpty()) || prevStats.isPageViewsAvailable
             )
 
             _uiState.update { state ->
@@ -163,7 +230,15 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             repository.fetchPosts(blogId, filter)
-                .onSuccess { list -> _uiState.update { it.copy(posts = list, isLoading = false) } }
+                .onSuccess { list ->
+                    _uiState.update {
+                        it.copy(
+                            posts = list,
+                            blogStats = if (filter == "ALL") it.blogStats.copy(totalPosts = list.size) else it.blogStats,
+                            isLoading = false
+                        )
+                    }
+                }
                 .onFailure { e -> _uiState.update { it.copy(isLoading = false, errorMessage = e.localizedMessage) } }
         }
     }
@@ -178,7 +253,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     _uiState.update {
                         it.copy(
                             comments = list,
-                            blogStats = it.blogStats.copy(totalComments = list.size),
+                            blogStats = if (filter == "ALL") it.blogStats.copy(totalComments = list.size) else it.blogStats,
                             isLoading = false
                         )
                     }
@@ -188,9 +263,14 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // ===== EDITOR HELPERS =====
+    private fun nextSessionId(): Long {
+        editorSessionCounter += 1L
+        return editorSessionCounter
+    }
+
     fun prepareNewPostEditor() {
         _uiState.update {
-            it.copy(editor = EditorState(statusLabel = "Baru"))
+            it.copy(editor = EditorState(sessionId = nextSessionId()))
         }
     }
 
@@ -198,16 +278,12 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 editor = EditorState(
+                    sessionId = nextSessionId(),
                     editingId = post.id,
                     title = post.title,
                     content = post.content,
                     labelsText = post.labels?.joinToString(", ") ?: "",
-                    isDraft = post.status == "DRAFT",
-                    statusLabel = if (post.status == "DRAFT") "Draf" else "Terbit",
-                    commentCount = post.replies?.totalItems ?: "0",
-                    publishedAt = post.published,
-                    updatedAt = post.updated,
-                    postUrl = post.url
+                    isDraft = post.status == "DRAFT"
                 )
             )
         }
@@ -215,7 +291,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
 
     fun prepareNewPageEditor() {
         _uiState.update {
-            it.copy(editor = EditorState(statusLabel = "Baru"))
+            it.copy(editor = EditorState(sessionId = nextSessionId()))
         }
     }
 
@@ -223,15 +299,12 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 editor = EditorState(
+                    sessionId = nextSessionId(),
                     editingId = page.id,
                     title = page.title,
                     content = page.content,
                     labelsText = "",
-                    isDraft = page.status == "DRAFT",
-                    statusLabel = if (page.status == "DRAFT") "Draf" else "Terbit",
-                    publishedAt = page.published,
-                    updatedAt = page.updated,
-                    postUrl = page.url
+                    isDraft = page.status == "DRAFT"
                 )
             )
         }

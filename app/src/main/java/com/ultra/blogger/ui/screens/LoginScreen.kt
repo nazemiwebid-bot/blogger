@@ -70,7 +70,7 @@ fun LoginScreen(
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = "Tulis blog dengan Mode HTML nyaman, pratinjau WebView, statistik blog & postingan, buat halaman, serta moderasi komentar via Blogger API v3.",
+            text = "Tulis blog dengan Mode HTML nyaman, statistik total blog, buat halaman, serta moderasi komentar via Blogger API v3.",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant

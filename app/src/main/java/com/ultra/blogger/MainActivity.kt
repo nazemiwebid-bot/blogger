@@ -55,7 +55,6 @@ class MainActivity : ComponentActivity() {
                                 viewModel.setError(err.message ?: "Gagal mendapatkan token OAuth dari Google.")
                             }
                         } else {
-                            // Tetap periksa apakah Google menyertakan detail error (mis. DEVELOPER_ERROR / SHA-1 mismatch)
                             parsed.onFailure { err ->
                                 viewModel.setError(err.message ?: "Otorisasi akun Google dibatalkan (resultCode=${result.resultCode}).")
                             }
@@ -76,11 +75,12 @@ class MainActivity : ComponentActivity() {
                     }
 
                     LaunchedEffect(uiState.isAuthenticated) {
-                        if (uiState.isAuthenticated) {
+                        val currentRoute = navController.currentDestination?.route
+                        if (uiState.isAuthenticated && currentRoute == "login") {
                             navController.navigate("dashboard") {
                                 popUpTo("login") { inclusive = true }
                             }
-                        } else {
+                        } else if (!uiState.isAuthenticated && currentRoute != "login") {
                             navController.navigate("login") {
                                 popUpTo(0) { inclusive = true }
                             }
