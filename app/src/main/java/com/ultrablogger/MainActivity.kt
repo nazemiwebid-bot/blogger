@@ -13,6 +13,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -41,19 +42,23 @@ class MainActivity : ComponentActivity() {
                     val viewModel: BloggerViewModel = viewModel()
                     val uiState by viewModel.uiState.collectAsState()
                     val navController = rememberNavController()
+                    val installedSha1 = remember { authManager.getInstalledApkSha1() }
 
                     val authLauncher = rememberLauncherForActivityResult(
                         contract = ActivityResultContracts.StartIntentSenderForResult()
                     ) { result ->
-                        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
-                            val token = authManager.getAccessTokenFromIntent(result.data!!)
-                            if (!token.isNullOrBlank()) {
+                        val parsed = authManager.parseAuthorizationResult(result.data)
+                        if (result.resultCode == Activity.RESULT_OK) {
+                            parsed.onSuccess { token ->
                                 viewModel.onAccessTokenReceived(token)
-                            } else {
-                                viewModel.setError("Gagal mendapatkan token OAuth dari Google.")
+                            }.onFailure { err ->
+                                viewModel.setError(err.message ?: "Gagal mendapatkan token OAuth dari Google.")
                             }
                         } else {
-                            viewModel.setError("Otorisasi akun Google dibatalkan.")
+                            // Tetap periksa apakah Google menyertakan detail error (mis. DEVELOPER_ERROR / SHA-1 mismatch)
+                            parsed.onFailure { err ->
+                                viewModel.setError(err.message ?: "Otorisasi akun Google dibatalkan (resultCode=${result.resultCode}).")
+                            }
                         }
                     }
 
@@ -90,6 +95,7 @@ class MainActivity : ComponentActivity() {
                             LoginScreen(
                                 isLoading = uiState.isLoading,
                                 errorMessage = uiState.errorMessage,
+                                installedSha1 = installedSha1,
                                 onSignInClick = { startGoogleAuth() },
                                 onManualTokenSubmit = { manualToken ->
                                     viewModel.onAccessTokenReceived(manualToken.trim())
