@@ -94,6 +94,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     private var refreshBlogJob: Job? = null
     private var postsJob: Job? = null
     private var commentsJob: Job? = null
+    private val inFlightItemActions = mutableSetOf<String>()
 
     private val _uiState = MutableStateFlow(BloggerUiState())
     val uiState: StateFlow<BloggerUiState> = _uiState.asStateFlow()
