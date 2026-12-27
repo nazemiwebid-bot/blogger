@@ -65,15 +65,11 @@ jobs:
             keytool -printcert -jarfile "$APK_PATH" | grep -E "SHA1:|SHA256:" || true
           fi
 
-
-      - name: Build Debug APK
-        run: gradle assembleDebug --no-daemon
-
       - name: Upload Release APK Artifact
         if: false
         uses: actions/upload-artifact@v4
         with:
-          name: BloggerStudio-release-arm64-apk
+          name: UltraBlogger-release-arm64-apk
           path: app/build/outputs/apk/release/app-release.apk
           retention-days: 30
 
@@ -86,8 +82,6 @@ jobs:
           OUT_FILES=""
           APK_FILE=$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)
           [ -n "$APK_FILE" ] && OUT_FILES="$OUT_FILES $APK_FILE"
-          DEBUG_APK_FILE=$(find app/build/outputs/apk/debug -name '*.apk' | head -n 1)
-          [ -n "$DEBUG_APK_FILE" ] && OUT_FILES="$OUT_FILES $DEBUG_APK_FILE"
           if [ -n "$OUT_FILES" ]; then
             ZIP_FILE="release-apk-b${{ github.run_number }}.zip"
             zip -j "$ZIP_FILE" $OUT_FILES

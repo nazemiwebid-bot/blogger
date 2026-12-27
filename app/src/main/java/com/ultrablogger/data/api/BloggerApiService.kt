@@ -1,15 +1,15 @@
-package com.example.bloggerstudio.data.api
+package com.ultrablogger.data.api
 
-import com.example.bloggerstudio.data.model.BlogListResponse
-import com.example.bloggerstudio.data.model.Comment
-import com.example.bloggerstudio.data.model.CommentListResponse
-import com.example.bloggerstudio.data.model.Page
-import com.example.bloggerstudio.data.model.PageListResponse
-import com.example.bloggerstudio.data.model.PageRequest
-import com.example.bloggerstudio.data.model.PageViewsResponse
-import com.example.bloggerstudio.data.model.Post
-import com.example.bloggerstudio.data.model.PostListResponse
-import com.example.bloggerstudio.data.model.PostRequest
+import com.ultrablogger.data.model.BlogListResponse
+import com.ultrablogger.data.model.Comment
+import com.ultrablogger.data.model.CommentListResponse
+import com.ultrablogger.data.model.Page
+import com.ultrablogger.data.model.PageListResponse
+import com.ultrablogger.data.model.PageRequest
+import com.ultrablogger.data.model.PageViewsResponse
+import com.ultrablogger.data.model.Post
+import com.ultrablogger.data.model.PostListResponse
+import com.ultrablogger.data.model.PostRequest
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE

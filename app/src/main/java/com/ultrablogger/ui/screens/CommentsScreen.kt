@@ -1,4 +1,4 @@
-package com.example.bloggerstudio.ui.screens
+package com.ultrablogger.ui.screens
 
 import android.text.Html
 import androidx.compose.foundation.layout.Arrangement
@@ -33,9 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.bloggerstudio.data.model.Comment
-import com.example.bloggerstudio.data.model.Post
-import com.example.bloggerstudio.util.PostStatsHelper
+import com.ultrablogger.data.model.Comment
+import com.ultrablogger.data.model.Post
+import com.ultrablogger.util.PostStatsHelper
 
 @Composable
 fun CommentsScreen(

@@ -1,4 +1,4 @@
-package com.example.bloggerstudio.ui.screens
+package com.ultrablogger.ui.screens
 
 import android.content.Intent
 import android.net.Uri
@@ -40,9 +40,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
-import com.example.bloggerstudio.data.model.Page
-import com.example.bloggerstudio.data.model.Post
-import com.example.bloggerstudio.ui.viewmodel.BloggerViewModel
+import com.ultrablogger.data.model.Page
+import com.ultrablogger.data.model.Post
+import com.ultrablogger.ui.viewmodel.BloggerViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

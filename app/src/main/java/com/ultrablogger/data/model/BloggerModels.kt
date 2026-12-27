@@ -1,4 +1,4 @@
-package com.example.bloggerstudio.data.model
+package com.ultrablogger.data.model
 
 import com.google.gson.annotations.SerializedName
 

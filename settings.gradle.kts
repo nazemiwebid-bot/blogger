@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "BloggerStudioAndroid"
+rootProject.name = "UltraBlogger"
 include(":app")

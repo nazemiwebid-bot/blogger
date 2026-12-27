@@ -1,4 +1,4 @@
-package com.example.bloggerstudio.util
+package com.ultrablogger.util
 
 import android.text.Html
 import java.text.NumberFormat
@@ -17,8 +17,9 @@ data class ContentStats(
 )
 
 object PostStatsHelper {
-    private val imgRegex = Regex("<img\b", RegexOption.IGNORE_CASE)
-    private val linkRegex = Regex("<a\b", RegexOption.IGNORE_CASE)
+    private val imgRegex = Regex("<img\\b", RegexOption.IGNORE_CASE)
+    private val linkRegex = Regex("<a\\b", RegexOption.IGNORE_CASE)
+    private val whitespaceRegex = Regex("\\s+")
 
     fun calculate(htmlContent: String): ContentStats {
         if (htmlContent.isBlank()) {
@@ -26,10 +27,14 @@ object PostStatsHelper {
         }
         val plainText = Html.fromHtml(htmlContent, Html.FROM_HTML_MODE_COMPACT)
             .toString()
-            .replace(" ", " ")
+            .replace('\u00A0', ' ')
             .trim()
 
-        val words = if (plainText.isBlank()) 0 else plainText.split(Regex("\s+")).count { it.isNotBlank() }
+        val words = if (plainText.isBlank()) {
+            0
+        } else {
+            plainText.split(whitespaceRegex).count { it.isNotBlank() }
+        }
         val chars = plainText.length
         val lines = htmlContent.lines().size.coerceAtLeast(1)
         val images = imgRegex.findAll(htmlContent).count()

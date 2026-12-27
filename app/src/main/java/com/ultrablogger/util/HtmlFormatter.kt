@@ -1,4 +1,4 @@
-package com.example.bloggerstudio.util
+package com.ultrablogger.util
 
 object HtmlFormatter {
     private val voidTags = setOf(
@@ -23,16 +23,14 @@ object HtmlFormatter {
             val token = match.value
             if (token.startsWith("<!--")) {
                 appendIndent(sb, indent)
-                sb.append(token.trim()).append('
-')
+                sb.append(token.trim()).append('\n')
             } else if (token.startsWith("</")) {
                 val tagName = token.removePrefix("</").substringBefore('>').substringBefore(' ').trim().lowercase()
                 if (tagName == "pre") insidePre = false
                 if (tagName in blockTags) {
                     indent = (indent - 1).coerceAtLeast(0)
                     if (!insidePre) appendIndent(sb, indent)
-                    sb.append(token.trim()).append('
-')
+                    sb.append(token.trim()).append('\n')
                 } else {
                     sb.append(token.trim())
                 }
@@ -42,13 +40,11 @@ object HtmlFormatter {
                 val selfClosing = token.trimEnd().endsWith("/>") || tagName in voidTags
                 if (tagName in blockTags && !insidePre) {
                     appendIndent(sb, indent)
-                    sb.append(token.trim()).append('
-')
+                    sb.append(token.trim()).append('\n')
                     if (!selfClosing) indent++
                     if (tagName == "pre") insidePre = true
                 } else if (tagName == "br" && !insidePre) {
-                    sb.append(token.trim()).append('
-')
+                    sb.append(token.trim()).append('\n')
                 } else {
                     sb.append(token)
                 }
@@ -59,8 +55,7 @@ object HtmlFormatter {
                     val trimmed = token.trim()
                     if (trimmed.isNotEmpty()) {
                         appendIndent(sb, indent)
-                        sb.append(trimmed).append('
-')
+                        sb.append(trimmed).append('\n')
                     }
                 }
             }

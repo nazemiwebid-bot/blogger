@@ -1,4 +1,4 @@
-package com.example.bloggerstudio.ui.screens
+package com.ultrablogger.ui.screens
 
 import android.text.Html
 import androidx.compose.foundation.clickable
@@ -47,9 +47,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.bloggerstudio.data.model.Post
-import com.example.bloggerstudio.ui.viewmodel.BlogStats
-import com.example.bloggerstudio.util.PostStatsHelper
+import com.ultrablogger.data.model.Post
+import com.ultrablogger.ui.viewmodel.BlogStats
+import com.ultrablogger.util.PostStatsHelper
 
 @Composable
 fun PostsScreen(
@@ -182,22 +182,42 @@ fun PostsScreen(
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
-                        // Statistik ringkas setiap postingan
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             StatInlineItem(
-                                icon = { Icon(Icons.Default.Comment, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary) },
+                                icon = {
+                                    Icon(
+                                        Icons.Default.Comment,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                },
                                 text = "${post.replies?.totalItems ?: "0"} komentar"
                             )
                             StatInlineItem(
-                                icon = { Icon(Icons.Default.TextFields, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                icon = {
+                                    Icon(
+                                        Icons.Default.TextFields,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
                                 text = "${PostStatsHelper.formatNumber(contentStats.wordCount)} kata"
                             )
                             StatInlineItem(
-                                icon = { Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                icon = {
+                                    Icon(
+                                        Icons.Default.Schedule,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                },
                                 text = "${contentStats.readingTimeMinutes} mnt baca"
                             )
                         }
@@ -247,7 +267,7 @@ fun PostsScreen(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("Hapus Postingan?") },
-            text = { Text("Postingan "${post.title}" akan dipindahkan ke sampah.") },
+            text = { Text("Postingan \"${post.title}\" akan dipindahkan ke sampah.") },
             confirmButton = {
                 TextButton(onClick = {
                     onDeletePost(post)

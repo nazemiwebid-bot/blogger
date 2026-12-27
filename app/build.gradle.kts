@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.bloggerstudio"
+    namespace = "com.ultrablogger"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.example.bloggerstudio"
+        applicationId = "com.ultrablogger"
         minSdk = 24
         targetSdk = 35
         versionCode = 2
@@ -36,10 +36,6 @@ android {
     }
 
     buildTypes {
-        debug {
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
-        }
         release {
             isMinifyEnabled = false
             proguardFiles(

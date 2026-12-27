@@ -1,14 +1,14 @@
-package com.example.bloggerstudio.data.repository
+package com.ultrablogger.data.repository
 
-import com.example.bloggerstudio.data.api.RetrofitClient
-import com.example.bloggerstudio.data.model.Blog
-import com.example.bloggerstudio.data.model.Comment
-import com.example.bloggerstudio.data.model.Page
-import com.example.bloggerstudio.data.model.PageRequest
-import com.example.bloggerstudio.data.model.PageViewsResponse
-import com.example.bloggerstudio.data.model.Post
-import com.example.bloggerstudio.data.model.PostRequest
-import com.example.bloggerstudio.data.model.ResourceId
+import com.ultrablogger.data.api.RetrofitClient
+import com.ultrablogger.data.model.Blog
+import com.ultrablogger.data.model.Comment
+import com.ultrablogger.data.model.Page
+import com.ultrablogger.data.model.PageRequest
+import com.ultrablogger.data.model.PageViewsResponse
+import com.ultrablogger.data.model.Post
+import com.ultrablogger.data.model.PostRequest
+import com.ultrablogger.data.model.ResourceId
 
 class BloggerRepository {
     private val api get() = RetrofitClient.api

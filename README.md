@@ -1,4 +1,4 @@
-# Blogger Studio (Android Studio - Kotlin & Jetpack Compose)
+# Ultra Blogger (Android Studio - Kotlin & Jetpack Compose)
 
 Aplikasi Android lengkap untuk mengelola **Blogger.com** menggunakan **Blogger API v3**.
 
@@ -19,8 +19,8 @@ Aplikasi Android lengkap untuk mengelola **Blogger.com** menggunakan **Blogger A
 - **Komentar (Comments)**: Baca dan moderasi komentar (`Setujui`, `Tandai Spam`, `Hapus Isi Saja`, `Hapus Permanen`) dengan filter `Semua`, `Live`, `Pending`, `Spam`. *(Fitur balas komentar via WebView telah dihapus.)*
 
 ## Cara Menjalankan di Android Studio
-1. Ekstrak `BloggerStudioAndroid.zip`.
-2. Buka Android Studio → **Open** → pilih folder `BloggerStudioAndroid`.
+1. Ekstrak `UltraBlogger.zip`.
+2. Buka Android Studio → **Open** → pilih folder `UltraBlogger`.
 3. Tunggu Gradle Sync selesai (JDK 17, Android SDK 35).
 4. **Setup Google Cloud Console (Wajib untuk Login Google):**
    - Buka https://console.cloud.google.com/ dan buat/pilih project.
@@ -28,15 +28,15 @@ Aplikasi Android lengkap untuk mengelola **Blogger.com** menggunakan **Blogger A
    - Atur **OAuth Consent Screen** (tambahkan scope `https://www.googleapis.com/auth/blogger` dan tambahkan email Anda sebagai *Test User*).
    - Dapatkan **SHA-1** debug keystore dari Android Studio (*Gradle → Tasks → android → signingReport*).
    - Buat **OAuth 2.0 Client ID** bertipe **Android** dengan:
-     - Package name: `com.example.bloggerstudio`
+     - Package name: `com.ultrablogger`
      - SHA-1: hasil `signingReport` Anda.
 5. Jalankan aplikasi di Emulator atau HP Android (Run ▶).
 
 ## Build Otomatis dengan GitHub Actions (Release • arm64-v8a)
 Workflow `.github/workflows/android-build.yml` sudah dikonfigurasi untuk membangun **APK versi rilis** khusus arsitektur CPU **`arm64-v8a`**:
-1. Push seluruh isi folder `BloggerStudioAndroid` ke repository GitHub Anda (branch `main` atau `master`).
+1. Push seluruh isi folder `UltraBlogger` ke repository GitHub Anda (branch `main` atau `master`).
 2. Buka tab **Actions** → pilih **Build Android Release APK (arm64-v8a)** → klik **Run workflow** (atau otomatis berjalan saat *push*).
-3. Setelah selesai, unduh APK di **Artifacts → BloggerStudio-release-arm64-apk** (`app-release.apk`).
+3. Setelah selesai, unduh APK di **Artifacts → UltraBlogger-release-arm64-apk** (`app-release.apk`).
 4. *(Opsional untuk OAuth 2.0 & rilis permanen)*: Tambahkan GitHub Secrets berikut agar SHA-1 rilis selalu konsisten:
    - `RELEASE_KEYSTORE_BASE64` (isi file `.jks`/`.keystore` dalam format Base64)
    - `RELEASE_KEYSTORE_PASSWORD`

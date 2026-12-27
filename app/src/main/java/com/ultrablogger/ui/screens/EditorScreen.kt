@@ -1,4 +1,4 @@
-package com.example.bloggerstudio.ui.screens
+package com.ultrablogger.ui.screens
 
 import android.annotation.SuppressLint
 import android.webkit.WebView
@@ -68,7 +68,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
@@ -78,15 +77,15 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.example.bloggerstudio.ui.theme.HtmlEditorAccent
-import com.example.bloggerstudio.ui.theme.HtmlEditorBg
-import com.example.bloggerstudio.ui.theme.HtmlEditorGutterBg
-import com.example.bloggerstudio.ui.theme.HtmlEditorLineNum
-import com.example.bloggerstudio.ui.theme.HtmlEditorText
-import com.example.bloggerstudio.ui.theme.HtmlEditorToolbarBg
-import com.example.bloggerstudio.ui.viewmodel.BloggerViewModel
-import com.example.bloggerstudio.util.HtmlFormatter
-import com.example.bloggerstudio.util.PostStatsHelper
+import com.ultrablogger.ui.theme.HtmlEditorAccent
+import com.ultrablogger.ui.theme.HtmlEditorBg
+import com.ultrablogger.ui.theme.HtmlEditorGutterBg
+import com.ultrablogger.ui.theme.HtmlEditorLineNum
+import com.ultrablogger.ui.theme.HtmlEditorText
+import com.ultrablogger.ui.theme.HtmlEditorToolbarBg
+import com.ultrablogger.ui.viewmodel.BloggerViewModel
+import com.ultrablogger.util.HtmlFormatter
+import com.ultrablogger.util.PostStatsHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
@@ -99,7 +98,6 @@ fun EditorScreen(
     val uiState by viewModel.uiState.collectAsState()
     val editor = uiState.editor
 
-    // 0 = Tulis, 1 = Mode HTML (IDE Dark + Line Numbers), 2 = Pratinjau (WebView)
     var selectedTab by remember { mutableIntStateOf(0) }
     var contentField by remember(editor.editingId) {
         mutableStateOf(TextFieldValue(editor.content))
@@ -107,7 +105,6 @@ fun EditorScreen(
     var showStatsPanel by remember { mutableStateOf(true) }
     var htmlWordWrap by remember { mutableStateOf(true) }
 
-    // Riwayat Undo / Redo sederhana
     val undoStack = remember(editor.editingId) { mutableStateListOf<String>() }
     val redoStack = remember(editor.editingId) { mutableStateListOf<String>() }
 
@@ -225,7 +222,6 @@ fun EditorScreen(
                 .padding(padding)
                 .padding(horizontal = 12.dp)
         ) {
-            // Panel Statistik Postingan / Halaman (tampil langsung saat postingan dibuka)
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -247,7 +243,11 @@ fun EditorScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isPage) "Statistik Halaman (${editor.statusLabel})" else "Statistik Postingan (${editor.statusLabel})",
+                                text = if (isPage) {
+                                    "Statistik Halaman (${editor.statusLabel})"
+                                } else {
+                                    "Statistik Postingan (${editor.statusLabel})"
+                                },
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
@@ -322,7 +322,6 @@ fun EditorScreen(
 
             when (selectedTab) {
                 0 -> {
-                    // Mode Tulis biasa
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -345,31 +344,22 @@ fun EditorScreen(
                         IconButton(onClick = { wrapSelection("<u>", "</u>") }) {
                             Icon(Icons.Default.FormatUnderlined, contentDescription = "Garis Bawah")
                         }
-                        TextButton(onClick = { wrapSelection("<h2>", "</h2>
-") }) { Text("H2") }
-                        TextButton(onClick = { wrapSelection("<h3>", "</h3>
-") }) { Text("H3") }
-                        TextButton(onClick = { wrapSelection("<p>", "</p>
-") }) { Text("P") }
+                        TextButton(onClick = { wrapSelection("<h2>", "</h2>\n") }) { Text("H2") }
+                        TextButton(onClick = { wrapSelection("<h3>", "</h3>\n") }) { Text("H3") }
+                        TextButton(onClick = { wrapSelection("<p>", "</p>\n") }) { Text("P") }
                         IconButton(onClick = { showLinkDialog = true }) {
                             Icon(Icons.Default.Link, contentDescription = "Sisipkan Link")
                         }
                         IconButton(onClick = { showImageDialog = true }) {
                             Icon(Icons.Default.Image, contentDescription = "Sisipkan Gambar")
                         }
-                        IconButton(onClick = { wrapSelection("<blockquote>", "</blockquote>
-") }) {
+                        IconButton(onClick = { wrapSelection("<blockquote>", "</blockquote>\n") }) {
                             Icon(Icons.Default.FormatQuote, contentDescription = "Kutipan")
                         }
-                        IconButton(onClick = { insertAtCursor("<ul>
-  <li>Item 1</li>
-  <li>Item 2</li>
-</ul>
-") }) {
+                        IconButton(onClick = { insertAtCursor("<ul>\n  <li>Item 1</li>\n  <li>Item 2</li>\n</ul>\n") }) {
                             Icon(Icons.Default.FormatListBulleted, contentDescription = "Daftar")
                         }
-                        IconButton(onClick = { wrapSelection("<pre><code>", "</code></pre>
-") }) {
+                        IconButton(onClick = { wrapSelection("<pre><code>", "</code></pre>\n") }) {
                             Icon(Icons.Default.Code, contentDescription = "Blok Kode")
                         }
                     }
@@ -391,7 +381,6 @@ fun EditorScreen(
                 }
 
                 1 -> {
-                    // Mode HTML Nyaman (Dark IDE + Nomor Baris + Rapikan + Word Wrap + Tag Bar)
                     Spacer(modifier = Modifier.height(6.dp))
                     Column(
                         modifier = Modifier
@@ -401,7 +390,6 @@ fun EditorScreen(
                             .clip(RoundedCornerShape(10.dp))
                             .background(HtmlEditorBg)
                     ) {
-                        // Toolbar atas IDE HTML
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -428,7 +416,12 @@ fun EditorScreen(
                                 val formatted = HtmlFormatter.prettyPrint(contentField.text)
                                 applyNewText(formatted, formatted.length)
                             }) {
-                                Icon(Icons.Default.AutoFixHigh, contentDescription = null, tint = HtmlEditorAccent, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    Icons.Default.AutoFixHigh,
+                                    contentDescription = null,
+                                    tint = HtmlEditorAccent,
+                                    modifier = Modifier.size(16.dp)
+                                )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("Rapikan", color = HtmlEditorAccent, fontSize = 12.sp)
                             }
@@ -442,57 +435,32 @@ fun EditorScreen(
                             HtmlTagChip("<b>") { wrapSelection("<b>", "</b>") }
                             HtmlTagChip("<i>") { wrapSelection("<i>", "</i>") }
                             HtmlTagChip("<u>") { wrapSelection("<u>", "</u>") }
-                            HtmlTagChip("<h2>") { wrapSelection("<h2>", "</h2>
-") }
-                            HtmlTagChip("<h3>") { wrapSelection("<h3>", "</h3>
-") }
-                            HtmlTagChip("<p>") { wrapSelection("<p>", "</p>
-") }
-                            HtmlTagChip("<br>") { insertAtCursor("<br />
-") }
-                            HtmlTagChip("<div>") { wrapSelection("<div>
-  ", "
-</div>
-") }
+                            HtmlTagChip("<h2>") { wrapSelection("<h2>", "</h2>\n") }
+                            HtmlTagChip("<h3>") { wrapSelection("<h3>", "</h3>\n") }
+                            HtmlTagChip("<p>") { wrapSelection("<p>", "</p>\n") }
+                            HtmlTagChip("<br>") { insertAtCursor("<br />\n") }
+                            HtmlTagChip("<div>") { wrapSelection("<div>\n  ", "\n</div>\n") }
                             HtmlTagChip("<a>") { showLinkDialog = true }
                             HtmlTagChip("<img>") { showImageDialog = true }
-                            HtmlTagChip("<ul>") { insertAtCursor("<ul>
-  <li>Item 1</li>
-  <li>Item 2</li>
-</ul>
-") }
-                            HtmlTagChip("<ol>") { insertAtCursor("<ol>
-  <li>Langkah 1</li>
-  <li>Langkah 2</li>
-</ol>
-") }
-                            HtmlTagChip("<blockquote>") { wrapSelection("<blockquote>", "</blockquote>
-") }
-                            HtmlTagChip("<pre>") { wrapSelection("<pre><code>", "</code></pre>
-") }
+                            HtmlTagChip("<ul>") { insertAtCursor("<ul>\n  <li>Item 1</li>\n  <li>Item 2</li>\n</ul>\n") }
+                            HtmlTagChip("<ol>") { insertAtCursor("<ol>\n  <li>Langkah 1</li>\n  <li>Langkah 2</li>\n</ol>\n") }
+                            HtmlTagChip("<blockquote>") { wrapSelection("<blockquote>", "</blockquote>\n") }
+                            HtmlTagChip("<pre>") { wrapSelection("<pre><code>", "</code></pre>\n") }
                             HtmlTagChip("<table>") {
-                                insertAtCursor("<table>
-  <thead>
-    <tr><th>Kolom 1</th><th>Kolom 2</th></tr>
-  </thead>
-  <tbody>
-    <tr><td>Data 1</td><td>Data 2</td></tr>
-  </tbody>
-</table>
-")
+                                insertAtCursor(
+                                    "<table>\n  <thead>\n    <tr><th>Kolom 1</th><th>Kolom 2</th></tr>\n  </thead>\n  <tbody>\n    <tr><td>Data 1</td><td>Data 2</td></tr>\n  </tbody>\n</table>\n"
+                                )
                             }
                             HtmlTagChip("<!-- -->") { wrapSelection("<!-- ", " -->") }
                         }
 
-                        // Area Kode dengan Nomor Baris
                         val verticalScroll = rememberScrollState()
                         val horizontalScroll = rememberScrollState()
                         val lineCount = remember(contentField.text) {
                             contentField.text.lines().size.coerceAtLeast(1)
                         }
                         val lineNumbersText = remember(lineCount) {
-                            (1..lineCount).joinToString("
-")
+                            (1..lineCount).joinToString("\n")
                         }
 
                         Row(
@@ -501,7 +469,6 @@ fun EditorScreen(
                                 .weight(1f)
                                 .verticalScroll(verticalScroll)
                         ) {
-                            // Gutter nomor baris
                             Text(
                                 text = lineNumbersText,
                                 color = HtmlEditorLineNum,
@@ -542,12 +509,13 @@ fun EditorScreen(
                                         lineHeight = 20.sp
                                     ),
                                     cursorBrush = SolidColor(HtmlEditorAccent),
-                                    modifier = Modifier.fillMaxWidth().fillMaxHeight()
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .fillMaxHeight()
                                 )
                             }
                         }
 
-                        // Status bar bawah editor HTML
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -572,7 +540,6 @@ fun EditorScreen(
                 }
 
                 else -> {
-                    // Pratinjau HTML lewat WebView
                     val htmlDoc = remember(editor.title, contentField.text) {
                         """
                         <!DOCTYPE html>
@@ -648,8 +615,9 @@ fun EditorScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (imageUrlInput.isNotBlank()) {
-                        insertAtCursor("<img src="${imageUrlInput.trim()}" alt="${imageAltInput.trim()}" style="max-width:100%;" />
-")
+                        val url = imageUrlInput.trim()
+                        val alt = imageAltInput.trim()
+                        insertAtCursor("<img src=\"$url\" alt=\"$alt\" style=\"max-width:100%;\" />\n")
                     }
                     imageUrlInput = ""
                     imageAltInput = ""
@@ -688,8 +656,9 @@ fun EditorScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (linkUrlInput.isNotBlank()) {
-                        val label = linkTextInput.ifBlank { linkUrlInput }.trim()
-                        insertAtCursor("<a href="${linkUrlInput.trim()}" target="_blank">$label</a>")
+                        val url = linkUrlInput.trim()
+                        val label = linkTextInput.ifBlank { url }.trim()
+                        insertAtCursor("<a href=\"$url\" target=\"_blank\">$label</a>")
                     }
                     linkTextInput = ""
                     linkUrlInput = ""

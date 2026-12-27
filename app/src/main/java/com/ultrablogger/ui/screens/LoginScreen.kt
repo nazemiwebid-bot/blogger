@@ -1,4 +1,4 @@
-package com.example.bloggerstudio.ui.screens
+package com.ultrablogger.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -60,7 +60,7 @@ fun LoginScreen(
         )
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "Blogger Studio",
+            text = "Ultra Blogger",
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.Bold
         )

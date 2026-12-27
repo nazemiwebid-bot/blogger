@@ -1,4 +1,4 @@
-package com.example.bloggerstudio.ui.screens
+package com.ultrablogger.ui.screens
 
 import android.text.Html
 import androidx.compose.foundation.clickable
@@ -35,8 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.bloggerstudio.data.model.Page
-import com.example.bloggerstudio.util.PostStatsHelper
+import com.ultrablogger.data.model.Page
+import com.ultrablogger.util.PostStatsHelper
 
 @Composable
 fun PagesScreen(
@@ -146,7 +146,7 @@ fun PagesScreen(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("Hapus Halaman?") },
-            text = { Text("Halaman "${page.title}" akan dipindahkan ke sampah.") },
+            text = { Text("Halaman \"${page.title}\" akan dipindahkan ke sampah.") },
             confirmButton = {
                 TextButton(onClick = {
                     onDeletePage(page)
