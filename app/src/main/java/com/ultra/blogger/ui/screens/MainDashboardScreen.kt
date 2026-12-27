@@ -77,7 +77,8 @@ import kotlinx.coroutines.launch
 fun MainDashboardScreen(
     viewModel: BloggerViewModel,
     onCreatePost: () -> Unit,
-    onOpenPreparedPostEditor: () -> Unit = onCreatePost,
+    onOpenAiComposer: () -> Unit = {},
+    onOpenAiSettings: () -> Unit = {},
     onEditPost: (Post) -> Unit,
     onCreatePage: () -> Unit,
     onEditPage: (Page) -> Unit,
@@ -89,8 +90,6 @@ fun MainDashboardScreen(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    var showAiComposer by remember { mutableStateOf(false) }
-    var showAiSettings by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.errorMessage, uiState.infoMessage) {
         val msg = uiState.errorMessage ?: uiState.infoMessage
@@ -295,7 +294,7 @@ fun MainDashboardScreen(
                         onClick = {
                             scope.launch { drawerState.close() }
                             viewModel.clearAiComposeError()
-                            showAiComposer = true
+                            onOpenAiComposer()
                         },
                         colors = drawerItemColors,
                         modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
@@ -306,7 +305,7 @@ fun MainDashboardScreen(
                         selected = false,
                         onClick = {
                             scope.launch { drawerState.close() }
-                            showAiSettings = true
+                            onOpenAiSettings()
                         },
                         colors = drawerItemColors,
                         modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
@@ -485,63 +484,6 @@ fun MainDashboardScreen(
         }
     }
 
-    if (showAiComposer) {
-        AiComposerDialog(
-            settings = uiState.aiSettings,
-            selectedBlogName = uiState.selectedBlog?.name.orEmpty(),
-            isProcessing = uiState.isComposingAi,
-            errorMessage = uiState.aiComposeError,
-            attemptSummary = uiState.lastAiAttemptSummary,
-            warnings = uiState.lastAiWarnings,
-            lastAiPrompt = uiState.lastAiPrompt,
-            lastAiSourceText = uiState.lastAiSourceText,
-            lastRawHtmlDebug = uiState.lastRawHtmlDebug,
-            lastRawHtmlFilename = uiState.lastRawHtmlFilename,
-            onClearError = viewModel::clearAiComposeError,
-            onOpenSettings = {
-                showAiComposer = false
-                showAiSettings = true
-            },
-            onCompose = { urls, text, styleSlug, enableImages, reasoningEnabled ->
-                viewModel.composeArticleWithAi(
-                    sourceUrls = urls,
-                    rawText = text,
-                    styleSlug = styleSlug,
-                    enableImages = enableImages,
-                    reasoningEnabled = reasoningEnabled,
-                    onDraftReady = {
-                        showAiComposer = false
-                        onOpenPreparedPostEditor()
-                    }
-                )
-            },
-            onPromptCopied = { msg ->
-                viewModel.setInfoMessage(msg)
-            },
-            onDismiss = {
-                viewModel.clearAiComposeError()
-                showAiComposer = false
-            }
-        )
-    }
-
-    if (showAiSettings) {
-        AiSettingsDialog(
-            currentSettings = uiState.aiSettings,
-            availableModels = uiState.availableAiModels,
-            isLoadingModels = uiState.isLoadingAiModels,
-            modelStatus = uiState.aiModelStatus,
-            onRefreshModels = viewModel::refreshAiModels,
-            onClearModelStatus = viewModel::clearAiModelStatus,
-            onSaveCustomStyle = viewModel::saveCustomAiStyle,
-            onDeleteCustomStyle = viewModel::deleteCustomAiStyle,
-            onSave = { settings ->
-                viewModel.saveAiSettings(settings)
-                showAiSettings = false
-            },
-            onDismiss = { showAiSettings = false }
-        )
-    }
 }
 
 @Composable

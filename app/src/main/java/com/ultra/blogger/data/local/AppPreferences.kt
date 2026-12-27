@@ -16,16 +16,8 @@ import org.json.JSONObject
 private val Context.dataStore by preferencesDataStore(name = "blogger_studio_prefs")
 
 data class AiComposerSettings(
-    val provider: String = "gemini",
     val geminiApiKey: String = "",
-    val openaiApiKey: String = "",
-    val claudeApiKey: String = "",
-    val deepseekApiKey: String = "",
     val geminiModel: String = "",
-    val openaiModel: String = "",
-    val claudeModel: String = "",
-    val deepseekModel: String = "",
-    val model: String = "",
     val styleSlug: String = "journalistic",
     val outputLanguage: String = "",
     val reasoningEnabled: Boolean = true,
@@ -49,36 +41,9 @@ data class AiComposerSettings(
     // Custom styles serialized as JSON array
     val customStylesJson: String = "[]"
 ) {
-    fun activeApiKey(): String = when (provider) {
-        "openai" -> openaiApiKey
-        "claude" -> claudeApiKey
-        "deepseek" -> deepseekApiKey
-        else -> geminiApiKey
-    }
+    fun activeApiKey(): String = geminiApiKey
 
-    fun activeModel(): String {
-        val perProvider = when (provider) {
-            "openai" -> openaiModel
-            "claude" -> claudeModel
-            "deepseek" -> deepseekModel
-            else -> geminiModel
-        }
-        return perProvider.ifBlank { model }
-    }
-
-    fun withModelForProvider(targetProvider: String, newModel: String): AiComposerSettings = when (targetProvider) {
-        "openai" -> copy(openaiModel = newModel, model = if (provider == targetProvider) newModel else model)
-        "claude" -> copy(claudeModel = newModel, model = if (provider == targetProvider) newModel else model)
-        "deepseek" -> copy(deepseekModel = newModel, model = if (provider == targetProvider) newModel else model)
-        else -> copy(geminiModel = newModel, model = if (provider == targetProvider) newModel else model)
-    }
-
-    fun modelForProvider(targetProvider: String): String = when (targetProvider) {
-        "openai" -> openaiModel
-        "claude" -> claudeModel
-        "deepseek" -> deepseekModel
-        else -> geminiModel
-    }
+    fun activeModel(): String = geminiModel
 
     fun toBackupJson(): String {
         val customArr = try {
@@ -89,16 +54,9 @@ data class AiComposerSettings(
         return JSONObject()
             .put("format", "ultra_blogger_ai_backup")
             .put("version", 1)
-            .put("provider", provider)
+            .put("provider", "gemini")
             .put("geminiApiKey", geminiApiKey)
-            .put("openaiApiKey", openaiApiKey)
-            .put("claudeApiKey", claudeApiKey)
-            .put("deepseekApiKey", deepseekApiKey)
             .put("geminiModel", geminiModel)
-            .put("openaiModel", openaiModel)
-            .put("claudeModel", claudeModel)
-            .put("deepseekModel", deepseekModel)
-            .put("model", model)
             .put("styleSlug", styleSlug)
             .put("outputLanguage", outputLanguage)
             .put("reasoningEnabled", reasoningEnabled)
@@ -122,6 +80,14 @@ data class AiComposerSettings(
     }
 
     companion object {
+        private val LEGACY_GEMINI_REGEX = Regex("""^gemini-([12])(?:[.\-]|$)""", RegexOption.IGNORE_CASE)
+
+        internal fun sanitizeLegacyGeminiModel(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return ""
+            return if (LEGACY_GEMINI_REGEX.containsMatchIn(trimmed)) "" else trimmed
+        }
+
         fun fromBackupJson(rawJson: String): Result<AiComposerSettings> {
             return try {
                 val obj = JSONObject(rawJson.trim())
@@ -131,20 +97,11 @@ data class AiComposerSettings(
                 }
                 val customJson = obj.optJSONArray("customStyles")?.toString()
                     ?: obj.optString("customStylesJson").ifBlank { "[]" }
-                val provider = obj.optString("provider", "gemini").ifBlank { "gemini" }
-                val validProvider = if (provider in listOf("gemini", "openai", "claude", "deepseek")) provider else "gemini"
+                val resolvedGeminiModel = sanitizeLegacyGeminiModel(obj.optString("geminiModel").ifBlank { obj.optString("model") })
                 Result.success(
                     AiComposerSettings(
-                        provider = validProvider,
                         geminiApiKey = obj.optString("geminiApiKey"),
-                        openaiApiKey = obj.optString("openaiApiKey"),
-                        claudeApiKey = obj.optString("claudeApiKey"),
-                        deepseekApiKey = obj.optString("deepseekApiKey"),
-                        geminiModel = obj.optString("geminiModel"),
-                        openaiModel = obj.optString("openaiModel"),
-                        claudeModel = obj.optString("claudeModel"),
-                        deepseekModel = obj.optString("deepseekModel"),
-                        model = obj.optString("model"),
+                        geminiModel = resolvedGeminiModel,
                         styleSlug = obj.optString("styleSlug", "journalistic").ifBlank { "journalistic" },
                         outputLanguage = obj.optString("outputLanguage"),
                         reasoningEnabled = obj.optBoolean("reasoningEnabled", true),
@@ -190,16 +147,9 @@ class AppPreferences(private val context: Context) {
         val ACTIVE_SECTION = intPreferencesKey("active_section")
         val POST_SORT_ORDER = stringPreferencesKey("post_sort_order")
 
-        val AI_PROVIDER = stringPreferencesKey("ai_provider")
         val AI_KEY_GEMINI = stringPreferencesKey("ai_key_gemini")
-        val AI_KEY_OPENAI = stringPreferencesKey("ai_key_openai")
-        val AI_KEY_CLAUDE = stringPreferencesKey("ai_key_claude")
-        val AI_KEY_DEEPSEEK = stringPreferencesKey("ai_key_deepseek")
         val AI_MODEL = stringPreferencesKey("ai_model")
         val AI_MODEL_GEMINI = stringPreferencesKey("ai_model_gemini")
-        val AI_MODEL_OPENAI = stringPreferencesKey("ai_model_openai")
-        val AI_MODEL_CLAUDE = stringPreferencesKey("ai_model_claude")
-        val AI_MODEL_DEEPSEEK = stringPreferencesKey("ai_model_deepseek")
         val AI_STYLE_SLUG = stringPreferencesKey("ai_style_slug")
         val AI_OUTPUT_LANGUAGE = stringPreferencesKey("ai_output_language")
         val AI_REASONING_ENABLED = booleanPreferencesKey("ai_reasoning_enabled")
@@ -279,16 +229,8 @@ class AppPreferences(private val context: Context) {
     suspend fun getAiComposerSettings(): AiComposerSettings {
         val p = context.dataStore.data.firstOrNull() ?: return AiComposerSettings()
         return AiComposerSettings(
-            provider = p[AI_PROVIDER] ?: "gemini",
             geminiApiKey = p[AI_KEY_GEMINI].orEmpty(),
-            openaiApiKey = p[AI_KEY_OPENAI].orEmpty(),
-            claudeApiKey = p[AI_KEY_CLAUDE].orEmpty(),
-            deepseekApiKey = p[AI_KEY_DEEPSEEK].orEmpty(),
-            geminiModel = p[AI_MODEL_GEMINI].orEmpty(),
-            openaiModel = p[AI_MODEL_OPENAI].orEmpty(),
-            claudeModel = p[AI_MODEL_CLAUDE].orEmpty(),
-            deepseekModel = p[AI_MODEL_DEEPSEEK].orEmpty(),
-            model = p[AI_MODEL].orEmpty(),
+            geminiModel = AiComposerSettings.sanitizeLegacyGeminiModel(p[AI_MODEL_GEMINI].orEmpty().ifBlank { p[AI_MODEL].orEmpty() }),
             styleSlug = p[AI_STYLE_SLUG] ?: "journalistic",
             outputLanguage = p[AI_OUTPUT_LANGUAGE].orEmpty(),
             reasoningEnabled = p[AI_REASONING_ENABLED] ?: true,
@@ -313,16 +255,9 @@ class AppPreferences(private val context: Context) {
 
     suspend fun saveAiComposerSettings(settings: AiComposerSettings) {
         context.dataStore.edit { prefs ->
-            prefs[AI_PROVIDER] = settings.provider
             prefs[AI_KEY_GEMINI] = settings.geminiApiKey
-            prefs[AI_KEY_OPENAI] = settings.openaiApiKey
-            prefs[AI_KEY_CLAUDE] = settings.claudeApiKey
-            prefs[AI_KEY_DEEPSEEK] = settings.deepseekApiKey
-            prefs[AI_MODEL] = settings.model
+            prefs[AI_MODEL] = settings.geminiModel
             prefs[AI_MODEL_GEMINI] = settings.geminiModel
-            prefs[AI_MODEL_OPENAI] = settings.openaiModel
-            prefs[AI_MODEL_CLAUDE] = settings.claudeModel
-            prefs[AI_MODEL_DEEPSEEK] = settings.deepseekModel
             prefs[AI_STYLE_SLUG] = settings.styleSlug
             prefs[AI_OUTPUT_LANGUAGE] = settings.outputLanguage
             prefs[AI_REASONING_ENABLED] = settings.reasoningEnabled

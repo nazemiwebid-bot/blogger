@@ -1273,11 +1273,11 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(aiComposeError = null) }
     }
 
-    fun refreshAiModels(provider: String, apiKey: String) {
+    fun refreshAiModels(apiKey: String) {
         if (_uiState.value.isLoadingAiModels) return
         _uiState.update { it.copy(isLoadingAiModels = true, aiModelStatus = null) }
         viewModelScope.launch {
-            AiComposerClient.fetchAvailableModels(provider, apiKey)
+            AiComposerClient.fetchAvailableModels(apiKey)
                 .onSuccess { models ->
                     _uiState.update {
                         it.copy(
@@ -1332,7 +1332,6 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
 
     fun composeArticleWithAi(
         sourceUrls: List<String>,
-        rawText: String,
         styleSlug: String,
         enableImages: Boolean = false,
         reasoningEnabled: Boolean = _uiState.value.aiSettings.reasoningEnabled,
@@ -1344,8 +1343,15 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         if (apiKey.isBlank()) {
             _uiState.update {
                 it.copy(
-                    aiComposeError = "API Key ${AiComposerClient.providerLabel(settings.provider)} belum diisi. Ketuk 'Atur API' terlebih dahulu."
+                    aiComposeError = "API Key Google Gemini belum diisi. Ketuk 'Atur' terlebih dahulu."
                 )
+            }
+            return
+        }
+        val cleanedUrlsPrecheck = sourceUrls.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3)
+        if (cleanedUrlsPrecheck.isEmpty()) {
+            _uiState.update {
+                it.copy(aiComposeError = "Masukkan minimal 1 URL sumber artikel.")
             }
             return
         }
@@ -1432,8 +1438,10 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     header + titleLine + a.content
                 }.joinToString("\n\n---\n\n")
             } else {
-                sourceCount = 1
-                sourceText = rawText.trim()
+                _uiState.update {
+                    it.copy(isComposingAi = false, aiComposeError = "Masukkan minimal 1 URL sumber artikel.")
+                }
+                return@launch
             }
 
             if (sourceText.isBlank()) {
@@ -1454,7 +1462,6 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                 _uiState.value.selectedBlog?.name.orEmpty()
             }
             val result = AiComposerClient.rewriteArticle(
-                provider = updatedSettings.provider,
                 apiKey = apiKey,
                 model = updatedSettings.activeModel(),
                 styleSlug = styleSlug,
