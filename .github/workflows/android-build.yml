@@ -1,9 +1,7 @@
-name: Build Android Release APK (arm64-v8a)
+name: Build & Release Ultra Blogger APK (arm64-v8a)
 
 on:
   push:
-    branches: [ main, master ]
-  pull_request:
     branches: [ main, master ]
   workflow_dispatch:
 
@@ -30,7 +28,6 @@ jobs:
           if [ ! -f "$SDK_MANAGER" ]; then
             SDK_MANAGER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools" -name sdkmanager | sort -V | tail -n 1)
           fi
-          echo "Using sdkmanager: $SDK_MANAGER"
           yes | "$SDK_MANAGER" --licenses > /dev/null 2>&1 || true
           yes | "$SDK_MANAGER" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
 
@@ -39,20 +36,25 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Prepare & Verify Release Keystore from GitHub Secrets
+      - name: Prepare & Verify Release Keystore
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
         run: |
           if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
-            echo "::error::Secret RELEASE_KEYSTORE_BASE64 kosong! Tambahkan dulu di Settings -> Secrets and variables -> Actions."
+            echo "::error::Secret RELEASE_KEYSTORE_BASE64 kosong! Tambahkan di Settings -> Secrets and variables -> Actions -> Repository secrets."
+            exit 1
+          fi
+          if [ -z "$RELEASE_KEYSTORE_PASSWORD" ] || [ -z "$RELEASE_KEY_ALIAS" ]; then
+            echo "::error::Secret RELEASE_KEYSTORE_PASSWORD atau RELEASE_KEY_ALIAS kosong!"
             exit 1
           fi
           echo "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/release.keystore"
           echo "RELEASE_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
-          echo "Memeriksa keystore..."
-          keytool -list -v -keystore "$RUNNER_TEMP/release.keystore" -storepass "$RELEASE_KEYSTORE_PASSWORD" -alias "$RELEASE_KEY_ALIAS" | grep -E "Alias name:|SHA1:|SHA256:"
+          keytool -list -v -keystore "$RUNNER_TEMP/release.keystore" \
+            -storepass "$RELEASE_KEYSTORE_PASSWORD" \
+            -alias "$RELEASE_KEY_ALIAS" | grep -E "Alias name:|SHA1:|SHA256:"
 
       - name: Build Release APK (arm64-v8a only)
         env:
@@ -65,7 +67,6 @@ jobs:
         run: |
           APK_PATH=$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)
           APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)
-          echo "APK: $APK_PATH"
           "$APKSIGNER" verify --print-certs "$APK_PATH"
           HEX=$("$APKSIGNER" verify --print-certs "$APK_PATH" | awk '/SHA-1 digest:/ {print toupper($NF); exit}')
           echo "SHA-1 (Google Cloud): $(echo "$HEX" | sed 's/../&:/g; s/:$//')"
@@ -78,17 +79,19 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           retention-days: 30
 
-
-      - name: Publish GitHub Release (ZIP)
+      - name: Publish APK to GitHub Releases
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.0.0-b${{ github.run_number }}"
-          OUT_FILES=""
+          TAG="v1.1.0-b${{ github.run_number }}"
           APK_FILE=$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)
-          [ -n "$APK_FILE" ] && OUT_FILES="$OUT_FILES $APK_FILE"
-          if [ -n "$OUT_FILES" ]; then
-            ZIP_FILE="release-apk-b${{ github.run_number }}.zip"
-            zip -j "$ZIP_FILE" $OUT_FILES
-            gh release create "$TAG" "$ZIP_FILE" --title "Release $TAG" --notes "Build otomatis ZIP (#${{ github.run_number }})." --latest
+          ZIP_FILE="UltraBlogger-release-arm64-b${{ github.run_number }}.zip"
+          if [ -z "$APK_FILE" ]; then
+            echo "::error::File app-release.apk tidak ditemukan!"
+            exit 1
           fi
+          zip -j "$ZIP_FILE" "$APK_FILE"
+          gh release create "$TAG" "$ZIP_FILE" "$APK_FILE" \
+            --title "Ultra Blogger $TAG" \
+            --notes "Build rilis otomatis arm64-v8a (#${{ github.run_number }})." \
+            --latest
