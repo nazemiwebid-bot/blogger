@@ -21,25 +21,19 @@ data class LocalDraft(
     val savedAtMs: Long
 )
 
-data class ImageUploadConfig(
-    val provider: String = "CLOUDINARY", // "CLOUDINARY" atau "IMGUR"
-    val cloudinaryCloudName: String = "",
-    val cloudinaryUploadPreset: String = "",
-    val imgurClientId: String = ""
-) {
-    val isConfigured: Boolean
-        get() = when (provider) {
-            "IMGUR" -> imgurClientId.isNotBlank()
-            else -> cloudinaryCloudName.isNotBlank() && cloudinaryUploadPreset.isNotBlank()
-        }
-}
-
 class AppPreferences(private val context: Context) {
     companion object {
         val SELECTED_BLOG_ID = stringPreferencesKey("selected_blog_id")
         val AUTO_LOGIN_ENABLED = booleanPreferencesKey("auto_login_enabled")
-        val LAST_ACCESS_TOKEN = stringPreferencesKey("last_access_token")
-        val TOKEN_SAVED_AT_MS = longPreferencesKey("token_saved_at_ms")
+        val DRIVE_MEDIA_FOLDER_ID = stringPreferencesKey("drive_media_folder_id")
+
+        // Kunci lama yang tidak lagi dipakai — dibersihkan saat sesi diperbarui/logout.
+        private val LEGACY_LAST_ACCESS_TOKEN = stringPreferencesKey("last_access_token")
+        private val LEGACY_TOKEN_SAVED_AT_MS = longPreferencesKey("token_saved_at_ms")
+        private val LEGACY_UPLOAD_PROVIDER = stringPreferencesKey("upload_provider")
+        private val LEGACY_CLOUDINARY_CLOUD_NAME = stringPreferencesKey("cloudinary_cloud_name")
+        private val LEGACY_CLOUDINARY_UPLOAD_PRESET = stringPreferencesKey("cloudinary_upload_preset")
+        private val LEGACY_IMGUR_CLIENT_ID = stringPreferencesKey("imgur_client_id")
 
         val DRAFT_TITLE = stringPreferencesKey("draft_title")
         val DRAFT_CONTENT = stringPreferencesKey("draft_content")
@@ -47,11 +41,6 @@ class AppPreferences(private val context: Context) {
         val DRAFT_IS_PAGE = booleanPreferencesKey("draft_is_page")
         val DRAFT_EDITING_ID = stringPreferencesKey("draft_editing_id")
         val DRAFT_SAVED_AT_MS = longPreferencesKey("draft_saved_at_ms")
-
-        val UPLOAD_PROVIDER = stringPreferencesKey("upload_provider")
-        val CLOUDINARY_CLOUD_NAME = stringPreferencesKey("cloudinary_cloud_name")
-        val CLOUDINARY_UPLOAD_PRESET = stringPreferencesKey("cloudinary_upload_preset")
-        val IMGUR_CLIENT_ID = stringPreferencesKey("imgur_client_id")
     }
 
     val selectedBlogId: Flow<String?> = context.dataStore.data.map { prefs ->
@@ -62,13 +51,14 @@ class AppPreferences(private val context: Context) {
         prefs[AUTO_LOGIN_ENABLED] ?: false
     }
 
-    val imageUploadConfig: Flow<ImageUploadConfig> = context.dataStore.data.map { prefs ->
-        ImageUploadConfig(
-            provider = prefs[UPLOAD_PROVIDER] ?: "CLOUDINARY",
-            cloudinaryCloudName = prefs[CLOUDINARY_CLOUD_NAME] ?: "",
-            cloudinaryUploadPreset = prefs[CLOUDINARY_UPLOAD_PRESET] ?: "",
-            imgurClientId = prefs[IMGUR_CLIENT_ID] ?: ""
-        )
+    suspend fun getDriveMediaFolderId(): String? {
+        return context.dataStore.data.firstOrNull()?.get(DRIVE_MEDIA_FOLDER_ID)
+    }
+
+    suspend fun saveDriveMediaFolderId(folderId: String) {
+        context.dataStore.edit { prefs ->
+            prefs[DRIVE_MEDIA_FOLDER_ID] = folderId
+        }
     }
 
     suspend fun saveSelectedBlogId(blogId: String) {
@@ -77,25 +67,32 @@ class AppPreferences(private val context: Context) {
         }
     }
 
-    suspend fun saveSessionToken(token: String) {
+    /**
+     * Hanya menyimpan flag auto-login tanpa menyimpan access token OAuth plaintext.
+     * Sekaligus membersihkan kunci lama (token plaintext, Cloudinary, Imgur).
+     */
+    suspend fun setAutoLoginEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs ->
-            prefs[AUTO_LOGIN_ENABLED] = true
-            prefs[LAST_ACCESS_TOKEN] = token
-            prefs[TOKEN_SAVED_AT_MS] = System.currentTimeMillis()
+            prefs[AUTO_LOGIN_ENABLED] = enabled
+            removeLegacyKeys(prefs)
         }
-    }
-
-    suspend fun getSavedSessionToken(): Pair<String?, Long> {
-        val prefs = context.dataStore.data.firstOrNull() ?: return null to 0L
-        return prefs[LAST_ACCESS_TOKEN] to (prefs[TOKEN_SAVED_AT_MS] ?: 0L)
     }
 
     suspend fun clearSession() {
         context.dataStore.edit { prefs ->
             prefs[AUTO_LOGIN_ENABLED] = false
-            prefs.remove(LAST_ACCESS_TOKEN)
-            prefs.remove(TOKEN_SAVED_AT_MS)
+            prefs.remove(DRIVE_MEDIA_FOLDER_ID)
+            removeLegacyKeys(prefs)
         }
+    }
+
+    private fun removeLegacyKeys(prefs: androidx.datastore.preferences.core.MutablePreferences) {
+        prefs.remove(LEGACY_LAST_ACCESS_TOKEN)
+        prefs.remove(LEGACY_TOKEN_SAVED_AT_MS)
+        prefs.remove(LEGACY_UPLOAD_PROVIDER)
+        prefs.remove(LEGACY_CLOUDINARY_CLOUD_NAME)
+        prefs.remove(LEGACY_CLOUDINARY_UPLOAD_PRESET)
+        prefs.remove(LEGACY_IMGUR_CLIENT_ID)
     }
 
     suspend fun saveLocalDraft(
@@ -143,15 +140,6 @@ class AppPreferences(private val context: Context) {
             prefs.remove(DRAFT_IS_PAGE)
             prefs.remove(DRAFT_EDITING_ID)
             prefs.remove(DRAFT_SAVED_AT_MS)
-        }
-    }
-
-    suspend fun saveImageUploadConfig(config: ImageUploadConfig) {
-        context.dataStore.edit { prefs ->
-            prefs[UPLOAD_PROVIDER] = config.provider
-            prefs[CLOUDINARY_CLOUD_NAME] = config.cloudinaryCloudName.trim()
-            prefs[CLOUDINARY_UPLOAD_PRESET] = config.cloudinaryUploadPreset.trim()
-            prefs[IMGUR_CLIENT_ID] = config.imgurClientId.trim()
         }
     }
 }

@@ -28,13 +28,16 @@ jobs:
           if [ ! -f "$SDK_MANAGER" ]; then
             SDK_MANAGER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools" -name sdkmanager | sort -V | tail -n 1)
           fi
-          yes | "$SDK_MANAGER" --licenses > /dev/null 2>&1 || true
-          yes | "$SDK_MANAGER" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
+          yes | "$SDK_MANAGER" --licenses > /dev/null 2>&1
+          yes | "$SDK_MANAGER" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
+      - name: Run Unit Tests
+        run: gradle testDebugUnitTest --no-daemon --stacktrace
 
       - name: Prepare & Verify Release Keystore
         env:
@@ -66,6 +69,10 @@ jobs:
       - name: Print Release APK SHA-1 & SHA-256 (apksigner)
         run: |
           APK_PATH=$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "::error::File app-release.apk tidak ditemukan!"
+            exit 1
+          fi
           APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)
           "$APKSIGNER" verify --print-certs "$APK_PATH"
           HEX=$("$APKSIGNER" verify --print-certs "$APK_PATH" | awk '/SHA-1 digest:/ {print toupper($NF); exit}')
@@ -84,7 +91,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VER=$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | head -n 1 | cut -d'"' -f2)
-          TAG="v${VER:-1.5.1}-b${{ github.run_number }}"
+          if [ -z "$VER" ]; then
+            echo "::error::Gagal membaca versionName dari app/build.gradle.kts!"
+            exit 1
+          fi
+          TAG="v${VER}-b${{ github.run_number }}"
           APK_FILE=$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)
           ZIP_FILE="UltraBlogger-release-arm64-b${{ github.run_number }}.zip"
           if [ -z "$APK_FILE" ]; then

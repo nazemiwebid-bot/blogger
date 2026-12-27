@@ -18,13 +18,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -52,7 +53,7 @@ class MainActivity : ComponentActivity() {
             BloggerStudioTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     val viewModel: BloggerViewModel = viewModel()
-                    val uiState by viewModel.uiState.collectAsState()
+                    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                     val navController = rememberNavController()
                     var triedSilentAuth by remember { mutableStateOf(false) }
 
@@ -100,7 +101,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // Perbarui sesi secara senyap saat token lama kadaluarsa sebelum menampilkan layar login
+                    // Perbarui sesi secara senyap melalui Google Play Services tanpa menyimpan token plaintext
                     LaunchedEffect(uiState.needsSilentAuth) {
                         if (uiState.needsSilentAuth && !triedSilentAuth) {
                             triedSilentAuth = true
@@ -133,7 +134,7 @@ class MainActivity : ComponentActivity() {
                             CircularProgressIndicator()
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = "Memulihkan sesi...",
+                                text = stringResource(R.string.restoring_session),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -174,10 +175,6 @@ class MainActivity : ComponentActivity() {
                                         navController.navigate("editor/page")
                                     },
                                     onLogout = {
-                                        val currentToken = viewModel.getCurrentToken()
-                                        if (!currentToken.isNullOrBlank()) {
-                                            authManager.clearToken(currentToken)
-                                        }
                                         triedSilentAuth = true
                                         viewModel.logout()
                                     }

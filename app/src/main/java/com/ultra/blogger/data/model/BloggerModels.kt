@@ -15,8 +15,8 @@ data class BlogListResponse(
 )
 
 data class Blog(
-    val id: String,
-    val name: String,
+    val id: String = "",
+    val name: String = "",
     val description: String? = null,
     val url: String? = null,
     val status: String? = null,
@@ -112,7 +112,7 @@ data class Comment(
 )
 
 data class ResourceId(
-    val id: String
+    val id: String = ""
 )
 
 data class Author(

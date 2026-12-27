@@ -1,6 +1,5 @@
 package com.ultra.blogger.ui.screens
 
-import android.text.Html
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +28,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Unpublished
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,6 +41,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,7 +53,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ultra.blogger.data.model.Post
+import com.ultra.blogger.ui.components.StatusBadge
 import com.ultra.blogger.ui.viewmodel.BlogStats
+import com.ultra.blogger.util.HtmlFormatter
 import com.ultra.blogger.util.PostStatsHelper
 
 @Composable
@@ -81,6 +82,15 @@ fun PostsScreen(
 ) {
     var searchQuery by remember { mutableStateOf(activeSearchQuery) }
     var pendingDelete by remember { mutableStateOf<Post?>(null) }
+
+    // Sinkronkan input pencarian saat ViewModel mereset mode pencarian (mis. ganti blog/refresh).
+    LaunchedEffect(activeSearchQuery, isSearchMode) {
+        if (!isSearchMode && activeSearchQuery.isEmpty() && searchQuery.isNotEmpty()) {
+            searchQuery = ""
+        } else if (isSearchMode && searchQuery != activeSearchQuery) {
+            searchQuery = activeSearchQuery
+        }
+    }
 
     val availableLabels = remember(posts) {
         posts.flatMap { it.labels.orEmpty() }
@@ -136,7 +146,7 @@ fun PostsScreen(
                         }
                     }
                 },
-                placeholder = { Text("Cari judul/label (Enter = cari seluruh arsip)") },
+                placeholder = { Text("Cari judul/label (Enter = seluruh arsip)") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onServerSearch(searchQuery) }),
@@ -216,9 +226,9 @@ fun PostsScreen(
                 }
             }
         } else {
-            items(filteredPosts, key = { it.id }) { post ->
+            items(filteredPosts.distinctBy { it.id }, key = { it.id }) { post ->
                 val snippet = remember(post.content) {
-                    Html.fromHtml(post.content, Html.FROM_HTML_MODE_COMPACT).toString().trim()
+                    HtmlFormatter.toPlainText(post.content)
                 }
                 val dateText = remember(post.updated, post.published) {
                     PostStatsHelper.formatIsoDate(post.updated ?: post.published)
@@ -250,9 +260,9 @@ fun PostsScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            AssistChip(
-                                onClick = {},
-                                label = { Text(statusLabel) }
+                            StatusBadge(
+                                label = statusLabel,
+                                isDraft = post.status == "DRAFT" || post.status == "SCHEDULED"
                             )
                         }
 
@@ -378,6 +388,11 @@ fun PostsScreen(
 
 @Composable
 private fun TotalBlogStatsCard(stats: BlogStats) {
+    fun formatCount(value: Int, isExact: Boolean): String {
+        val base = PostStatsHelper.formatNumber(value)
+        return if (isExact || value == 0) base else "$base+"
+    }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
@@ -417,9 +432,9 @@ private fun TotalBlogStatsCard(stats: BlogStats) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                StatColumn("Postingan", PostStatsHelper.formatNumber(stats.totalPosts))
-                StatColumn("Halaman", PostStatsHelper.formatNumber(stats.totalPages))
-                StatColumn("Komentar", PostStatsHelper.formatNumber(stats.totalComments))
+                StatColumn("Postingan", formatCount(stats.totalPosts, stats.totalPostsIsExact))
+                StatColumn("Halaman", formatCount(stats.totalPages, stats.totalPagesIsExact))
+                StatColumn("Komentar", formatCount(stats.totalComments, stats.totalCommentsIsExact))
             }
         }
     }

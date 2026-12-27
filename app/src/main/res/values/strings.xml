@@ -1,3 +1,32 @@
 <resources>
     <string name="app_name">Ultra Blogger</string>
+    <string name="login_subtitle">Kelola postingan, halaman, komentar, dan statistik blog Anda langsung dari ponsel dengan nyaman.</string>
+    <string name="login_button">Masuk dengan Akun Google</string>
+    <string name="login_footer">Terhubung resmi melalui Google OAuth 2.0 &amp; Blogger API v3</string>
+    <string name="restoring_session">Memulihkan sesi…</string>
+
+    <string name="nav_posts">Postingan</string>
+    <string name="nav_pages">Halaman</string>
+    <string name="nav_comments">Komentar</string>
+    <string name="action_save">Simpan</string>
+    <string name="action_cancel">Batal</string>
+    <string name="action_discard">Buang</string>
+    <string name="action_apply">Terapkan</string>
+    <string name="action_insert">Sisipkan</string>
+    <string name="action_share">Bagikan</string>
+    <string name="action_open_browser">Lihat</string>
+    <string name="action_retry">Muat Ulang</string>
+
+    <string name="status_draft">Draf</string>
+    <string name="status_published">Terbit</string>
+    <string name="status_scheduled">Terjadwal</string>
+
+    <string name="dialog_insert_image_title">Sisipkan Gambar</string>
+    <string name="dialog_insert_link_title">Sisipkan Tautan</string>
+    <string name="dialog_upload_gallery">Upload dari Galeri (Google Drive)</string>
+    <string name="dialog_uploading">Mengunggah…</string>
+    <string name="label_image_url">URL Gambar (https://…)</string>
+    <string name="label_image_alt">Teks Alternatif (alt)</string>
+    <string name="label_link_text">Teks Tautan</string>
+    <string name="label_link_url">URL Tujuan (https://…)</string>
 </resources>

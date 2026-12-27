@@ -27,9 +27,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.ultra.blogger.R
 
 @Composable
 fun LoginScreen(
@@ -63,7 +65,7 @@ fun LoginScreen(
         Spacer(modifier = Modifier.height(20.dp))
 
         Text(
-            text = "Ultra Blogger",
+            text = stringResource(R.string.app_name),
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground
@@ -72,7 +74,7 @@ fun LoginScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Kelola postingan, halaman, komentar, dan statistik blog Anda langsung dari ponsel dengan nyaman.",
+            text = stringResource(R.string.login_subtitle),
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -98,7 +100,7 @@ fun LoginScreen(
                 Icon(Icons.Default.Login, contentDescription = null)
                 Spacer(modifier = Modifier.size(10.dp))
                 Text(
-                    text = "Masuk dengan Akun Google",
+                    text = stringResource(R.string.login_button),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -129,7 +131,7 @@ fun LoginScreen(
         Spacer(modifier = Modifier.height(28.dp))
 
         Text(
-            text = "Terhubung resmi melalui Google OAuth 2.0 & Blogger API v3",
+            text = stringResource(R.string.login_footer),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center

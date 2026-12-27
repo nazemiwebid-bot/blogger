@@ -14,6 +14,7 @@ class BloggerAuthManager(private val context: Context) {
 
     companion object {
         const val BLOGGER_SCOPE = "https://www.googleapis.com/auth/blogger"
+        const val DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
     }
 
     fun requestBloggerAuthorization(
@@ -23,7 +24,12 @@ class BloggerAuthManager(private val context: Context) {
         onError: (String) -> Unit
     ) {
         val authorizationRequest = AuthorizationRequest.builder()
-            .setRequestedScopes(listOf(Scope(BLOGGER_SCOPE)))
+            .setRequestedScopes(
+                listOf(
+                    Scope(BLOGGER_SCOPE),
+                    Scope(DRIVE_FILE_SCOPE)
+                )
+            )
             .build()
 
         Identity.getAuthorizationClient(activity)
@@ -84,9 +90,5 @@ class BloggerAuthManager(private val context: Context) {
         } else {
             exception.localizedMessage ?: "Gagal masuk dengan akun Google."
         }
-    }
-
-    fun clearToken(@Suppress("UNUSED_PARAMETER") accessToken: String) {
-        // Token dibersihkan dari RetrofitClient & ViewModel saat logout
     }
 }

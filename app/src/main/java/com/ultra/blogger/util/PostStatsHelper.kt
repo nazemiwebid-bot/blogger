@@ -1,6 +1,5 @@
 package com.ultra.blogger.util
 
-import android.text.Html
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -20,16 +19,18 @@ object PostStatsHelper {
     private val imgRegex = Regex("<img\\b", RegexOption.IGNORE_CASE)
     private val linkRegex = Regex("<a\\b", RegexOption.IGNORE_CASE)
     private val whitespaceRegex = Regex("\\s+")
+    private val idLocale: Locale = Locale.forLanguageTag("id-ID")
+    private val isoPatterns = listOf(
+        "yyyy-MM-dd'T'HH:mm:ssXXX",
+        "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+        "yyyy-MM-dd'T'HH:mm:ss'Z'"
+    )
 
     fun calculate(htmlContent: String): ContentStats {
         if (htmlContent.isBlank()) {
             return ContentStats(0, 0, 1, 0, 0, 0)
         }
-        val plainText = Html.fromHtml(htmlContent, Html.FROM_HTML_MODE_COMPACT)
-            .toString()
-            .replace('\u00A0', ' ')
-            .trim()
-
+        val plainText = HtmlFormatter.toPlainText(htmlContent)
         val words = if (plainText.isBlank()) {
             0
         } else {
@@ -52,26 +53,21 @@ object PostStatsHelper {
     }
 
     fun formatNumber(value: Long): String {
-        return NumberFormat.getIntegerInstance(Locale("id", "ID")).format(value)
+        return NumberFormat.getIntegerInstance(idLocale).format(value)
     }
 
     fun formatNumber(value: Int): String = formatNumber(value.toLong())
 
     fun formatIsoDate(isoString: String?): String {
         if (isoString.isNullOrBlank()) return "-"
-        val patterns = listOf(
-            "yyyy-MM-dd'T'HH:mm:ssXXX",
-            "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
-            "yyyy-MM-dd'T'HH:mm:ss'Z'"
-        )
-        for (pattern in patterns) {
+        for (pattern in isoPatterns) {
             try {
                 val parser = SimpleDateFormat(pattern, Locale.US)
                 if (pattern.endsWith("'Z'")) {
                     parser.timeZone = TimeZone.getTimeZone("UTC")
                 }
                 val date = parser.parse(isoString) ?: continue
-                val formatter = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale("id", "ID"))
+                val formatter = SimpleDateFormat("dd MMM yyyy, HH:mm", idLocale)
                 return formatter.format(date)
             } catch (_: Exception) {
                 // Coba pola berikutnya

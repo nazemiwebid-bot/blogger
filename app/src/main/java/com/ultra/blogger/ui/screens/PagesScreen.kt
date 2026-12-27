@@ -1,6 +1,5 @@
 package com.ultra.blogger.ui.screens
 
-import android.text.Html
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -22,7 +21,6 @@ import androidx.compose.material.icons.filled.Publish
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Unpublished
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ultra.blogger.data.model.Page
+import com.ultra.blogger.ui.components.StatusBadge
+import com.ultra.blogger.util.HtmlFormatter
 import com.ultra.blogger.util.PostStatsHelper
 
 @Composable
@@ -84,10 +84,11 @@ fun PagesScreen(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        items(pages, key = { it.id }) { page ->
+        items(pages.distinctBy { it.id }, key = { it.id }) { page ->
             val snippet = remember(page.content) {
-                Html.fromHtml(page.content, Html.FROM_HTML_MODE_COMPACT).toString().trim()
+                HtmlFormatter.toPlainText(page.content)
             }
+            val isDraft = page.status == "DRAFT"
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -106,9 +107,10 @@ fun PagesScreen(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
                         )
-                        AssistChip(
-                            onClick = {},
-                            label = { Text(if (page.status == "DRAFT") "Draf" else "Terbit") }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        StatusBadge(
+                            label = if (isDraft) "Draf" else "Terbit",
+                            isDraft = isDraft
                         )
                     }
                     if (snippet.isNotBlank()) {
@@ -156,7 +158,7 @@ fun PagesScreen(
                             IconButton(onClick = { onEditPage(page) }) {
                                 Icon(Icons.Default.Edit, contentDescription = "Edit Halaman")
                             }
-                            if (page.status == "DRAFT") {
+                            if (isDraft) {
                                 IconButton(onClick = { onPublishPage(page) }) {
                                     Icon(Icons.Default.Publish, contentDescription = "Publikasikan")
                                 }

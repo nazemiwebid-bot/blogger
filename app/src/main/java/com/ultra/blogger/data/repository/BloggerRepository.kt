@@ -11,15 +11,24 @@ import com.ultra.blogger.data.model.PagedResult
 import com.ultra.blogger.data.model.Post
 import com.ultra.blogger.data.model.PostRequest
 import com.ultra.blogger.data.model.ResourceId
+import kotlinx.coroutines.CancellationException
 
 class BloggerRepository {
     private val api get() = RetrofitClient.api
 
-    suspend fun fetchCurrentUser(): Result<BloggerUser> = runCatching {
+    private suspend inline fun <T> safeCall(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    suspend fun fetchCurrentUser(): Result<BloggerUser> = safeCall {
         api.getMyUser()
     }
 
-    suspend fun fetchBlogs(): Result<List<Blog>> = runCatching {
+    suspend fun fetchBlogs(): Result<List<Blog>> = safeCall {
         val primary = api.getMyBlogs(fetchUserInfo = true).items.orEmpty()
         if (primary.isNotEmpty()) {
             primary
@@ -28,16 +37,19 @@ class BloggerRepository {
         }
     }
 
-    suspend fun fetchBlogByUrl(rawUrl: String): Result<Blog> = runCatching {
-        val normalized = if (rawUrl.startsWith("http://") || rawUrl.startsWith("https://")) {
-            rawUrl.trim()
+    suspend fun fetchBlogByUrl(rawUrl: String): Result<Blog> = safeCall {
+        val trimmed = rawUrl.trim()
+        val normalized = if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
         } else {
-            "https://${rawUrl.trim()}"
+            "https://$trimmed"
         }
         api.getBlogByUrl(normalized)
     }
 
-    suspend fun fetchPageViews(blogId: String): Result<PageViewsResponse> = runCatching {
+    suspend fun fetchPageViews(blogId: String): Result<PageViewsResponse> = safeCall {
         api.getBlogPageViews(blogId)
     }
 
@@ -45,7 +57,7 @@ class BloggerRepository {
         blogId: String,
         statusFilter: String = "ALL",
         pageToken: String? = null
-    ): Result<PagedResult<Post>> = runCatching {
+    ): Result<PagedResult<Post>> = safeCall {
         val statuses = when (statusFilter) {
             "LIVE" -> listOf("LIVE")
             "DRAFT" -> listOf("DRAFT")
@@ -56,7 +68,7 @@ class BloggerRepository {
         PagedResult(items = resp.items.orEmpty(), nextPageToken = resp.nextPageToken)
     }
 
-    suspend fun searchPosts(blogId: String, query: String): Result<List<Post>> = runCatching {
+    suspend fun searchPosts(blogId: String, query: String): Result<List<Post>> = safeCall {
         api.searchPosts(blogId = blogId, query = query.trim()).items.orEmpty()
     }
 
@@ -67,49 +79,61 @@ class BloggerRepository {
         content: String,
         labels: List<String>,
         asDraft: Boolean,
-        scheduledPublishIso: String? = null
-    ): Result<Post> = runCatching {
+        scheduledPublishIso: String? = null,
+        onDraftCreated: ((String) -> Unit)? = null
+    ): Result<Post> = safeCall {
+        val isCreating = postId.isNullOrBlank()
+        // Saat PATCH (edit), kirim list kosong [] apa adanya agar label lama benar-benar dihapus.
+        // Saat POST (baru), null cukup agar tidak mengirim array kosong.
         val request = PostRequest(
             blog = ResourceId(blogId),
             title = title,
             content = content,
-            labels = labels.ifEmpty { null },
+            labels = if (isCreating) labels.ifEmpty { null } else labels,
             published = scheduledPublishIso
         )
-        if (postId.isNullOrBlank()) {
+        if (isCreating) {
+            val isScheduled = !asDraft && !scheduledPublishIso.isNullOrBlank()
             val created = api.insertPost(
                 blogId = blogId,
-                isDraft = asDraft || !scheduledPublishIso.isNullOrBlank(),
+                isDraft = asDraft || isScheduled,
                 post = request
             )
-            if (!asDraft && !scheduledPublishIso.isNullOrBlank()) {
-                api.publishPost(blogId = blogId, postId = created.id, publishDate = scheduledPublishIso)
+            // Simpan ID draf lebih dulu agar percobaan ulang tidak membuat duplikat jika publishPost gagal.
+            if (isScheduled && created.id.isNotBlank()) {
+                onDraftCreated?.invoke(created.id)
+                api.publishPost(
+                    blogId = blogId,
+                    postId = created.id,
+                    publishDate = scheduledPublishIso
+                )
             } else {
                 created
             }
         } else {
-            val updated = api.updatePost(blogId = blogId, postId = postId, post = request)
+            val targetId = requireNotNull(postId)
+            val updated = api.updatePost(blogId = blogId, postId = targetId, post = request)
             when {
                 !asDraft && !scheduledPublishIso.isNullOrBlank() ->
-                    api.publishPost(blogId = blogId, postId = postId, publishDate = scheduledPublishIso)
+                    api.publishPost(blogId = blogId, postId = targetId, publishDate = scheduledPublishIso)
                 !asDraft && updated.status == "DRAFT" ->
-                    api.publishPost(blogId = blogId, postId = postId)
+                    api.publishPost(blogId = blogId, postId = targetId)
                 asDraft && updated.status == "LIVE" ->
-                    api.revertPost(blogId = blogId, postId = postId)
+                    api.revertPost(blogId = blogId, postId = targetId)
                 else -> updated
             }
         }
     }
 
-    suspend fun publishPost(blogId: String, postId: String): Result<Post> = runCatching {
+    suspend fun publishPost(blogId: String, postId: String): Result<Post> = safeCall {
         api.publishPost(blogId, postId)
     }
 
-    suspend fun revertPost(blogId: String, postId: String): Result<Post> = runCatching {
+    suspend fun revertPost(blogId: String, postId: String): Result<Post> = safeCall {
         api.revertPost(blogId, postId)
     }
 
-    suspend fun deletePost(blogId: String, postId: String, useTrash: Boolean = true): Result<Unit> = runCatching {
+    suspend fun deletePost(blogId: String, postId: String, useTrash: Boolean = true): Result<Unit> = safeCall {
         val resp = api.deletePost(blogId, postId, useTrash = useTrash)
         if (!resp.isSuccessful) error("Gagal menghapus postingan (${resp.code()})")
     }
@@ -117,7 +141,7 @@ class BloggerRepository {
     suspend fun fetchPages(
         blogId: String,
         pageToken: String? = null
-    ): Result<PagedResult<Page>> = runCatching {
+    ): Result<PagedResult<Page>> = safeCall {
         val resp = api.listPages(
             blogId = blogId,
             status = listOf("LIVE", "DRAFT"),
@@ -132,7 +156,7 @@ class BloggerRepository {
         title: String,
         content: String,
         asDraft: Boolean
-    ): Result<Page> = runCatching {
+    ): Result<Page> = safeCall {
         val request = PageRequest(
             blog = ResourceId(blogId),
             title = title,
@@ -150,15 +174,15 @@ class BloggerRepository {
         }
     }
 
-    suspend fun publishPage(blogId: String, pageId: String): Result<Page> = runCatching {
+    suspend fun publishPage(blogId: String, pageId: String): Result<Page> = safeCall {
         api.publishPage(blogId, pageId)
     }
 
-    suspend fun revertPage(blogId: String, pageId: String): Result<Page> = runCatching {
+    suspend fun revertPage(blogId: String, pageId: String): Result<Page> = safeCall {
         api.revertPage(blogId, pageId)
     }
 
-    suspend fun deletePage(blogId: String, pageId: String, useTrash: Boolean = true): Result<Unit> = runCatching {
+    suspend fun deletePage(blogId: String, pageId: String, useTrash: Boolean = true): Result<Unit> = safeCall {
         val resp = api.deletePage(blogId, pageId, useTrash = useTrash)
         if (!resp.isSuccessful) error("Gagal menghapus halaman (${resp.code()})")
     }
@@ -167,30 +191,31 @@ class BloggerRepository {
         blogId: String,
         statusFilter: String = "ALL",
         pageToken: String? = null
-    ): Result<PagedResult<Comment>> = runCatching {
+    ): Result<PagedResult<Comment>> = safeCall {
+        // Mengikuti spesifikasi resmi Blogger API v3 (lowercase).
         val statuses = when (statusFilter) {
-            "LIVE" -> listOf("LIVE")
-            "PENDING" -> listOf("PENDING")
-            "SPAM" -> listOf("SPAM")
-            else -> listOf("LIVE", "PENDING", "SPAM")
+            "LIVE" -> listOf("live")
+            "PENDING" -> listOf("pending")
+            "SPAM" -> listOf("spam")
+            else -> listOf("live", "pending", "spam")
         }
         val resp = api.listCommentsByBlog(blogId = blogId, status = statuses, pageToken = pageToken)
         PagedResult(items = resp.items.orEmpty(), nextPageToken = resp.nextPageToken)
     }
 
-    suspend fun approveComment(blogId: String, postId: String, commentId: String): Result<Comment> = runCatching {
+    suspend fun approveComment(blogId: String, postId: String, commentId: String): Result<Comment> = safeCall {
         api.approveComment(blogId, postId, commentId)
     }
 
-    suspend fun markCommentAsSpam(blogId: String, postId: String, commentId: String): Result<Comment> = runCatching {
+    suspend fun markCommentAsSpam(blogId: String, postId: String, commentId: String): Result<Comment> = safeCall {
         api.markCommentAsSpam(blogId, postId, commentId)
     }
 
-    suspend fun removeCommentContent(blogId: String, postId: String, commentId: String): Result<Comment> = runCatching {
+    suspend fun removeCommentContent(blogId: String, postId: String, commentId: String): Result<Comment> = safeCall {
         api.removeCommentContent(blogId, postId, commentId)
     }
 
-    suspend fun deleteComment(blogId: String, postId: String, commentId: String): Result<Unit> = runCatching {
+    suspend fun deleteComment(blogId: String, postId: String, commentId: String): Result<Unit> = safeCall {
         val resp = api.deleteComment(blogId, postId, commentId)
         if (!resp.isSuccessful) error("Gagal menghapus komentar (${resp.code()})")
     }

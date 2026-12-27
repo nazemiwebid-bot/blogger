@@ -1,8 +1,5 @@
 package com.ultra.blogger.ui.screens
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EditNote
@@ -28,13 +24,11 @@ import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Web
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -52,13 +46,12 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,10 +64,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.ultra.blogger.data.local.ImageUploadConfig
 import com.ultra.blogger.data.model.Page
 import com.ultra.blogger.data.model.Post
 import com.ultra.blogger.ui.viewmodel.BloggerViewModel
+import com.ultra.blogger.util.IntentHelper
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,12 +81,11 @@ fun MainDashboardScreen(
     onLogout: () -> Unit
 ) {
     val context = LocalContext.current
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val selectedTab = uiState.activeSection
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    var showUploadSettings by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.errorMessage, uiState.infoMessage) {
         val msg = uiState.errorMessage ?: uiState.infoMessage
@@ -263,17 +255,6 @@ fun MainDashboardScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     NavigationDrawerItem(
-                        icon = { Icon(Icons.Default.CloudUpload, contentDescription = null) },
-                        label = { Text("Pengaturan Upload Gambar") },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            showUploadSettings = true
-                        },
-                        colors = drawerItemColors,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-                    )
-                    NavigationDrawerItem(
                         icon = { Icon(Icons.Default.Refresh, contentDescription = null) },
                         label = { Text("Muat Ulang Data") },
                         selected = false,
@@ -395,12 +376,10 @@ fun MainDashboardScreen(
                             onRevertPost = { viewModel.revertPost(it.id) },
                             onDeletePost = { post, useTrash -> viewModel.deletePost(post.id, useTrash) },
                             onOpenPostExternal = { post ->
-                                post.url?.let { url ->
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                }
+                                IntentHelper.openExternalUrl(context, post.url)
                             },
                             onSharePost = { post ->
-                                post.url?.let { url -> shareTextLink(context, post.title, url) }
+                                post.url?.let { url -> IntentHelper.shareTextLink(context, post.title, url) }
                             }
                         )
                         1 -> PagesScreen(
@@ -413,12 +392,10 @@ fun MainDashboardScreen(
                             onRevertPage = { viewModel.revertPage(it.id) },
                             onDeletePage = { page, useTrash -> viewModel.deletePage(page.id, useTrash) },
                             onOpenPageExternal = { page ->
-                                page.url?.let { url ->
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                                }
+                                IntentHelper.openExternalUrl(context, page.url)
                             },
                             onSharePage = { page ->
-                                page.url?.let { url -> shareTextLink(context, page.title, url) }
+                                page.url?.let { url -> IntentHelper.shareTextLink(context, page.title, url) }
                             }
                         )
                         2 -> CommentsScreen(
@@ -439,105 +416,6 @@ fun MainDashboardScreen(
             }
         }
     }
-
-    if (showUploadSettings) {
-        ImageUploadSettingsDialog(
-            currentConfig = uiState.imageUploadConfig,
-            onDismiss = { showUploadSettings = false },
-            onSave = { config ->
-                viewModel.saveImageUploadConfig(config)
-                showUploadSettings = false
-            }
-        )
-    }
-}
-
-private fun shareTextLink(context: Context, title: String, url: String) {
-    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, title)
-        putExtra(Intent.EXTRA_TEXT, "$title\n$url")
-    }
-    context.startActivity(Intent.createChooser(sendIntent, "Bagikan tautan"))
-}
-
-@Composable
-private fun ImageUploadSettingsDialog(
-    currentConfig: ImageUploadConfig,
-    onDismiss: () -> Unit,
-    onSave: (ImageUploadConfig) -> Unit
-) {
-    var provider by remember(currentConfig) { mutableStateOf(currentConfig.provider) }
-    var cloudName by remember(currentConfig) { mutableStateOf(currentConfig.cloudinaryCloudName) }
-    var uploadPreset by remember(currentConfig) { mutableStateOf(currentConfig.cloudinaryUploadPreset) }
-    var imgurClientId by remember(currentConfig) { mutableStateOf(currentConfig.imgurClientId) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Pengaturan Upload Gambar") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Blogger API v3 tidak menyediakan upload media langsung. Pilih hosting gratis untuk tombol galeri.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = provider == "CLOUDINARY",
-                        onClick = { provider = "CLOUDINARY" },
-                        label = { Text("Cloudinary") }
-                    )
-                    FilterChip(
-                        selected = provider == "IMGUR",
-                        onClick = { provider = "IMGUR" },
-                        label = { Text("Imgur") }
-                    )
-                }
-                if (provider == "CLOUDINARY") {
-                    OutlinedTextField(
-                        value = cloudName,
-                        onValueChange = { cloudName = it },
-                        label = { Text("Cloud Name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = uploadPreset,
-                        onValueChange = { uploadPreset = it },
-                        label = { Text("Unsigned Upload Preset") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                } else {
-                    OutlinedTextField(
-                        value = imgurClientId,
-                        onValueChange = { imgurClientId = it },
-                        label = { Text("Imgur Client-ID") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = {
-                    onSave(
-                        ImageUploadConfig(
-                            provider = provider,
-                            cloudinaryCloudName = cloudName,
-                            cloudinaryUploadPreset = uploadPreset,
-                            imgurClientId = imgurClientId
-                        )
-                    )
-                }
-            ) { Text("Simpan") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Batal") }
-        }
-    )
 }
 
 @Composable

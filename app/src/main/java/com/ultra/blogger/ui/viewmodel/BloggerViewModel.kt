@@ -6,21 +6,29 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ultra.blogger.data.api.RetrofitClient
 import com.ultra.blogger.data.local.AppPreferences
-import com.ultra.blogger.data.local.ImageUploadConfig
 import com.ultra.blogger.data.local.LocalDraft
 import com.ultra.blogger.data.model.Blog
 import com.ultra.blogger.data.model.Comment
 import com.ultra.blogger.data.model.Page
 import com.ultra.blogger.data.model.Post
 import com.ultra.blogger.data.repository.BloggerRepository
+import com.ultra.blogger.util.ErrorMapper
+import com.ultra.blogger.util.HtmlFormatter
 import com.ultra.blogger.util.ImageUploadHelper
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import retrofit2.HttpException
+
+enum class EditorMode {
+    WRITER,
+    HTML
+}
 
 data class BlogStats(
     val viewsAllTime: Long = 0,
@@ -29,6 +37,9 @@ data class BlogStats(
     val totalPosts: Int = 0,
     val totalPages: Int = 0,
     val totalComments: Int = 0,
+    val totalPostsIsExact: Boolean = true,
+    val totalPagesIsExact: Boolean = true,
+    val totalCommentsIsExact: Boolean = true,
     val isPageViewsAvailable: Boolean = false
 )
 
@@ -38,6 +49,7 @@ data class EditorState(
     val title: String = "",
     val content: String = "",
     val labelsText: String = "",
+    val editorMode: EditorMode = EditorMode.WRITER,
     val isDraft: Boolean = false,
     val itemUrl: String? = null,
     val isSaving: Boolean = false,
@@ -70,8 +82,7 @@ data class BloggerUiState(
     val activeSearchQuery: String = "",
     val commentFilter: String = "ALL",
     val editor: EditorState = EditorState(),
-    val pendingLocalDraft: LocalDraft? = null,
-    val imageUploadConfig: ImageUploadConfig = ImageUploadConfig()
+    val pendingLocalDraft: LocalDraft? = null
 )
 
 class BloggerViewModel(application: Application) : AndroidViewModel(application) {
@@ -79,18 +90,17 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     private val prefs = AppPreferences(application.applicationContext)
     private var editorSessionCounter = 0L
 
+    private var loadBlogsJob: Job? = null
+    private var refreshBlogJob: Job? = null
+    private var postsJob: Job? = null
+    private var commentsJob: Job? = null
+
     private val _uiState = MutableStateFlow(BloggerUiState())
     val uiState: StateFlow<BloggerUiState> = _uiState.asStateFlow()
 
     init {
         viewModelScope.launch {
-            prefs.imageUploadConfig.collect { cfg ->
-                _uiState.update { it.copy(imageUploadConfig = cfg) }
-            }
-        }
-        viewModelScope.launch {
             val autoLogin = prefs.autoLoginEnabled.firstOrNull() ?: false
-            val (savedToken, _) = prefs.getSavedSessionToken()
             val savedDraft = prefs.getLocalDraft()
             _uiState.update {
                 it.copy(
@@ -98,10 +108,8 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     pendingLocalDraft = savedDraft
                 )
             }
-            if (autoLogin && !savedToken.isNullOrBlank()) {
-                RetrofitClient.setAccessToken(savedToken)
-                loadBlogsInternal(clearTokenOnFailure = false, isAutoRestore = true)
-            } else if (autoLogin) {
+            if (autoLogin) {
+                // Token tidak disimpan plaintext; lakukan silent authorization lewat Google Play Services.
                 _uiState.update { it.copy(isCheckingSession = true, needsSilentAuth = true) }
             } else {
                 _uiState.update { it.copy(isCheckingSession = false) }
@@ -109,17 +117,8 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun getCurrentToken(): String? = RetrofitClient.getAccessToken()
-
     fun setActiveSection(section: Int) {
         _uiState.update { it.copy(activeSection = section) }
-    }
-
-    fun saveImageUploadConfig(config: ImageUploadConfig) {
-        viewModelScope.launch {
-            prefs.saveImageUploadConfig(config)
-            _uiState.update { it.copy(infoMessage = "Pengaturan upload gambar disimpan.") }
-        }
     }
 
     fun uploadImageFromGallery(
@@ -127,35 +126,63 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         onUploaded: (String) -> Unit,
         onError: (String) -> Unit
     ) {
-        val cfg = _uiState.value.imageUploadConfig
+        if (_uiState.value.editor.isUploadingImage) return
+        val token = RetrofitClient.getAccessToken()
+        if (token.isNullOrBlank()) {
+            handleUnauthorized()
+            onError("Sesi Google berakhir. Silakan coba lagi.")
+            return
+        }
         _uiState.update { it.copy(editor = it.editor.copy(isUploadingImage = true)) }
         viewModelScope.launch {
-            val result = ImageUploadHelper.uploadImage(getApplication(), uri, cfg)
+            val cachedFolderId = prefs.getDriveMediaFolderId()
+            val result = ImageUploadHelper.uploadToGoogleDrive(
+                context = getApplication(),
+                uri = uri,
+                accessToken = token,
+                cachedFolderId = cachedFolderId,
+                onFolderResolved = { resolvedFolderId ->
+                    prefs.saveDriveMediaFolderId(resolvedFolderId)
+                }
+            )
             _uiState.update { it.copy(editor = it.editor.copy(isUploadingImage = false)) }
-            result.onSuccess { url ->
-                onUploaded(url)
+            result.onSuccess { uploadResult ->
+                onUploaded(uploadResult.imageUrl)
             }.onFailure { err ->
-                val msg = err.localizedMessage ?: "Gagal mengunggah gambar."
-                _uiState.update { it.copy(errorMessage = msg) }
-                onError(msg)
+                handleApiError(err, "Gagal mengunggah gambar ke Google Drive.")
+                onError(ErrorMapper.toUserMessage(err, "Gagal mengunggah gambar ke Google Drive."))
             }
         }
     }
 
     fun onAccessTokenReceived(token: String) {
+        val wasAuthenticated = _uiState.value.isAuthenticated
         RetrofitClient.setAccessToken(token)
+        if (wasAuthenticated) {
+            // Mid-session silent refresh: pertahankan layar editor & data aktif tanpa membongkar NavHost.
+            _uiState.update {
+                it.copy(
+                    needsSilentAuth = false,
+                    isCheckingSession = false,
+                    isLoading = false,
+                    errorMessage = null,
+                    infoMessage = "Sesi Google diperbarui. Silakan ulangi aksi terakhir."
+                )
+            }
+            return
+        }
         _uiState.update {
             it.copy(
-                autoLoginEnabled = true,
                 needsSilentAuth = false,
                 isLoading = true,
                 errorMessage = null
             )
         }
-        viewModelScope.launch {
-            prefs.saveSessionToken(token)
-            loadBlogsInternal(clearTokenOnFailure = true, isAutoRestore = false)
-        }
+        loadBlogsInternal(
+            clearTokenOnFailure = true,
+            isAutoRestore = false,
+            persistAutoLoginOnSuccess = true
+        )
     }
 
     fun onSilentAuthResolutionRequired() {
@@ -182,20 +209,33 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun reloadBlogs() {
-        loadBlogsInternal(clearTokenOnFailure = false, isAutoRestore = false)
+        loadBlogsInternal(
+            clearTokenOnFailure = false,
+            isAutoRestore = false,
+            persistAutoLoginOnSuccess = false
+        )
     }
 
-    private fun loadBlogsInternal(clearTokenOnFailure: Boolean, isAutoRestore: Boolean) {
+    private fun loadBlogsInternal(
+        clearTokenOnFailure: Boolean,
+        isAutoRestore: Boolean,
+        persistAutoLoginOnSuccess: Boolean
+    ) {
+        loadBlogsJob?.cancel()
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-        viewModelScope.launch {
+        loadBlogsJob = viewModelScope.launch {
             val userName = repository.fetchCurrentUser().getOrNull()?.displayName
             repository.fetchBlogs().onSuccess { blogs ->
+                if (persistAutoLoginOnSuccess) {
+                    prefs.setAutoLoginEnabled(true)
+                }
                 if (blogs.isEmpty()) {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             isCheckingSession = false,
                             isAuthenticated = true,
+                            autoLoginEnabled = true,
                             currentUserName = userName,
                             blogs = emptyList(),
                             selectedBlog = null,
@@ -214,6 +254,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         isAuthenticated = true,
                         isCheckingSession = false,
+                        autoLoginEnabled = true,
                         currentUserName = userName,
                         blogs = blogs,
                         selectedBlog = chosen,
@@ -222,9 +263,8 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                 }
                 refreshAllForSelectedBlog()
             }.onFailure { err ->
-                val isUnauthorized = (err as? HttpException)?.code() == 401
+                val isUnauthorized = ErrorMapper.isUnauthorized(err)
                 if (isAutoRestore && isUnauthorized) {
-                    // Token lama kedaluwarsa; coba perbarui secara senyap sebelum tampilkan LoginScreen
                     RetrofitClient.setAccessToken(null)
                     _uiState.update {
                         it.copy(
@@ -237,7 +277,6 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                         )
                     }
                 } else if (isAutoRestore) {
-                    // Gangguan jaringan/timeout: jangan hapus sesi tersimpan
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -259,7 +298,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                             needsSilentAuth = false,
                             isAuthenticated = if (clearTokenOnFailure) false else it.isAuthenticated,
                             currentUserName = userName ?: it.currentUserName,
-                            errorMessage = "Gagal memuat blog: ${err.localizedMessage}"
+                            errorMessage = ErrorMapper.toUserMessage(err, "Gagal memuat daftar blog.")
                         )
                     }
                 }
@@ -272,6 +311,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(errorMessage = "Masukkan URL blog terlebih dahulu.") }
             return
         }
+        cancelDataJobs()
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         viewModelScope.launch {
             repository.fetchBlogByUrl(url).onSuccess { blog ->
@@ -302,7 +342,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = "Gagal membuka blog dari URL tersebut: ${err.localizedMessage}"
+                        errorMessage = ErrorMapper.toUserMessage(err, "Gagal membuka blog dari URL tersebut.")
                     )
                 }
             }
@@ -310,6 +350,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun selectBlog(blog: Blog) {
+        cancelDataJobs()
         _uiState.update {
             it.copy(
                 selectedBlog = blog,
@@ -333,21 +374,48 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         refreshAllForSelectedBlog()
     }
 
+    private fun cancelDataJobs() {
+        refreshBlogJob?.cancel()
+        postsJob?.cancel()
+        commentsJob?.cancel()
+    }
+
     fun refreshAllForSelectedBlog() {
         val blog = _uiState.value.selectedBlog
         if (blog == null) {
             reloadBlogs()
             return
         }
+        cancelDataJobs()
         val blogId = blog.id
         val currentPostFilter = _uiState.value.postFilter
         val currentCommentFilter = _uiState.value.commentFilter
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null, isSearchMode = false, activeSearchQuery = "") }
-            val postsRes = repository.fetchPosts(blogId, currentPostFilter, pageToken = null)
-            val pagesRes = repository.fetchPages(blogId, pageToken = null)
-            val commentsRes = repository.fetchComments(blogId, currentCommentFilter, pageToken = null)
-            val viewsRes = repository.fetchPageViews(blogId)
+        refreshBlogJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    errorMessage = null,
+                    isSearchMode = false,
+                    activeSearchQuery = ""
+                )
+            }
+
+            // Jalankan 4 request API secara paralel agar loading lebih cepat.
+            val (postsRes, pagesRes, commentsRes, viewsRes) = coroutineScope {
+                val postsDeferred = async { repository.fetchPosts(blogId, currentPostFilter, pageToken = null) }
+                val pagesDeferred = async { repository.fetchPages(blogId, pageToken = null) }
+                val commentsDeferred = async { repository.fetchComments(blogId, currentCommentFilter, pageToken = null) }
+                val viewsDeferred = async { repository.fetchPageViews(blogId) }
+                Quadruple(
+                    postsDeferred.await(),
+                    pagesDeferred.await(),
+                    commentsDeferred.await(),
+                    viewsDeferred.await()
+                )
+            }
+
+            // Abaikan hasil jika pengguna sudah berpindah ke blog lain.
+            if (_uiState.value.selectedBlog?.id != blogId) return@launch
 
             val postsPage = postsRes.getOrNull()
             val pagesPage = pagesRes.getOrNull()
@@ -373,15 +441,30 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                 currentPostFilter == "ALL" && postsPage != null -> maxOf(blog.posts?.totalItems ?: 0, posts.size)
                 else -> prevStats.totalPosts.takeIf { it > 0 } ?: (blog.posts?.totalItems ?: posts.size)
             }
+            val totalPostsExact = when {
+                currentPostFilter == "ALL" && postsPage != null -> postsPage.nextPageToken == null || (blog.posts?.totalItems ?: 0) >= posts.size
+                else -> prevStats.totalPostsIsExact
+            }
+
             val totalPages = when {
                 pagesPage != null && pagesPage.nextPageToken == null -> pages.size
                 pagesPage != null -> maxOf(blog.pages?.totalItems ?: 0, pages.size)
                 else -> prevStats.totalPages.takeIf { it > 0 } ?: (blog.pages?.totalItems ?: pages.size)
             }
+            val totalPagesExact = when {
+                pagesPage != null -> pagesPage.nextPageToken == null || (blog.pages?.totalItems ?: 0) >= pages.size
+                else -> prevStats.totalPagesIsExact
+            }
+
             val totalComments = if (currentCommentFilter == "ALL" && commentsPage != null) {
                 comments.size
             } else {
                 prevStats.totalComments
+            }
+            val totalCommentsExact = if (currentCommentFilter == "ALL" && commentsPage != null) {
+                commentsPage.nextPageToken == null
+            } else {
+                prevStats.totalCommentsIsExact
             }
 
             val stats = BlogStats(
@@ -391,9 +474,19 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                 totalPosts = totalPosts,
                 totalPages = totalPages,
                 totalComments = totalComments,
+                totalPostsIsExact = totalPostsExact,
+                totalPagesIsExact = totalPagesExact,
+                totalCommentsIsExact = totalCommentsExact,
                 isPageViewsAvailable = hasViewsData || prevStats.isPageViewsAvailable
             )
 
+            val firstError = postsRes.exceptionOrNull()
+                ?: pagesRes.exceptionOrNull()
+                ?: commentsRes.exceptionOrNull()
+            if (ErrorMapper.isUnauthorized(firstError)) {
+                handleUnauthorized()
+                return@launch
+            }
             _uiState.update { state ->
                 state.copy(
                     isLoading = false,
@@ -404,9 +497,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     pagesNextPageToken = if (pagesPage != null) pagesPage.nextPageToken else state.pagesNextPageToken,
                     commentsNextPageToken = if (commentsPage != null) commentsPage.nextPageToken else state.commentsNextPageToken,
                     blogStats = stats,
-                    errorMessage = postsRes.exceptionOrNull()?.localizedMessage
-                        ?: pagesRes.exceptionOrNull()?.localizedMessage
-                        ?: commentsRes.exceptionOrNull()?.localizedMessage
+                    errorMessage = firstError?.let { ErrorMapper.toUserMessage(it, "Gagal memuat data blog.") }
                 )
             }
         }
@@ -416,10 +507,12 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         val blogId = _uiState.value.selectedBlog?.id ?: return
         val token = _uiState.value.postsNextPageToken ?: return
         if (_uiState.value.isLoadingMore || _uiState.value.isSearchMode) return
+        val activeFilter = _uiState.value.postFilter
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
-            repository.fetchPosts(blogId, _uiState.value.postFilter, pageToken = token)
+            repository.fetchPosts(blogId, activeFilter, pageToken = token)
                 .onSuccess { page ->
+                    if (_uiState.value.selectedBlog?.id != blogId) return@onSuccess
                     _uiState.update { state ->
                         val merged = (state.posts + page.items).distinctBy { it.id }
                         state.copy(
@@ -427,7 +520,10 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                             posts = merged,
                             postsNextPageToken = page.nextPageToken,
                             blogStats = if (state.postFilter == "ALL") {
-                                state.blogStats.copy(totalPosts = maxOf(state.blogStats.totalPosts, merged.size))
+                                state.blogStats.copy(
+                                    totalPosts = maxOf(state.blogStats.totalPosts, merged.size),
+                                    totalPostsIsExact = page.nextPageToken == null || state.blogStats.totalPostsIsExact
+                                )
                             } else {
                                 state.blogStats
                             }
@@ -435,7 +531,8 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 .onFailure { e ->
-                    _uiState.update { it.copy(isLoadingMore = false, errorMessage = e.localizedMessage) }
+                    _uiState.update { it.copy(isLoadingMore = false) }
+                    handleApiError(e, "Gagal memuat data tambahan.")
                 }
         }
     }
@@ -448,18 +545,23 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             _uiState.update { it.copy(isLoadingMore = true) }
             repository.fetchPages(blogId, pageToken = token)
                 .onSuccess { page ->
+                    if (_uiState.value.selectedBlog?.id != blogId) return@onSuccess
                     _uiState.update { state ->
                         val merged = (state.pages + page.items).distinctBy { it.id }
                         state.copy(
                             isLoadingMore = false,
                             pages = merged,
                             pagesNextPageToken = page.nextPageToken,
-                            blogStats = state.blogStats.copy(totalPages = maxOf(state.blogStats.totalPages, merged.size))
+                            blogStats = state.blogStats.copy(
+                                totalPages = maxOf(state.blogStats.totalPages, merged.size),
+                                totalPagesIsExact = page.nextPageToken == null || state.blogStats.totalPagesIsExact
+                            )
                         )
                     }
                 }
                 .onFailure { e ->
-                    _uiState.update { it.copy(isLoadingMore = false, errorMessage = e.localizedMessage) }
+                    _uiState.update { it.copy(isLoadingMore = false) }
+                    handleApiError(e, "Gagal memuat data tambahan.")
                 }
         }
     }
@@ -468,10 +570,12 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         val blogId = _uiState.value.selectedBlog?.id ?: return
         val token = _uiState.value.commentsNextPageToken ?: return
         if (_uiState.value.isLoadingMore) return
+        val activeFilter = _uiState.value.commentFilter
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
-            repository.fetchComments(blogId, _uiState.value.commentFilter, pageToken = token)
+            repository.fetchComments(blogId, activeFilter, pageToken = token)
                 .onSuccess { page ->
+                    if (_uiState.value.selectedBlog?.id != blogId) return@onSuccess
                     _uiState.update { state ->
                         val merged = (state.comments + page.items).distinctBy { it.id }
                         state.copy(
@@ -479,7 +583,10 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                             comments = merged,
                             commentsNextPageToken = page.nextPageToken,
                             blogStats = if (state.commentFilter == "ALL") {
-                                state.blogStats.copy(totalComments = maxOf(state.blogStats.totalComments, merged.size))
+                                state.blogStats.copy(
+                                    totalComments = maxOf(state.blogStats.totalComments, merged.size),
+                                    totalCommentsIsExact = page.nextPageToken == null
+                                )
                             } else {
                                 state.blogStats
                             }
@@ -487,7 +594,8 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 .onFailure { e ->
-                    _uiState.update { it.copy(isLoadingMore = false, errorMessage = e.localizedMessage) }
+                    _uiState.update { it.copy(isLoadingMore = false) }
+                    handleApiError(e, "Gagal memuat data tambahan.")
                 }
         }
     }
@@ -499,7 +607,8 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         val blogId = _uiState.value.selectedBlog?.id ?: return
-        viewModelScope.launch {
+        postsJob?.cancel()
+        postsJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isLoading = true,
@@ -510,6 +619,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             }
             repository.searchPosts(blogId, trimmed)
                 .onSuccess { results ->
+                    if (_uiState.value.selectedBlog?.id != blogId) return@onSuccess
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -519,12 +629,8 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
                 .onFailure { e ->
-                    _uiState.update {
-                        it.copy(
-                            isLoading = false,
-                            errorMessage = "Gagal mencari postingan: ${e.localizedMessage}"
-                        )
-                    }
+                    _uiState.update { it.copy(isLoading = false) }
+                    handleApiError(e, "Gagal mencari postingan.")
                 }
         }
     }
@@ -540,6 +646,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setPostFilter(filter: String) {
+        postsJob?.cancel()
         _uiState.update {
             it.copy(
                 postFilter = filter,
@@ -549,10 +656,12 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         val blog = _uiState.value.selectedBlog ?: return
-        viewModelScope.launch {
+        val blogId = blog.id
+        postsJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
-            repository.fetchPosts(blog.id, filter, pageToken = null)
+            repository.fetchPosts(blogId, filter, pageToken = null)
                 .onSuccess { page ->
+                    if (_uiState.value.selectedBlog?.id != blogId) return@onSuccess
                     _uiState.update {
                         val updatedTotal = if (filter == "ALL") {
                             if (page.nextPageToken == null) page.items.size
@@ -560,41 +669,59 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                         } else {
                             it.blogStats.totalPosts
                         }
+                        val updatedExact = if (filter == "ALL") {
+                            page.nextPageToken == null || (blog.posts?.totalItems ?: 0) >= page.items.size
+                        } else {
+                            it.blogStats.totalPostsIsExact
+                        }
                         it.copy(
                             posts = page.items,
                             postsNextPageToken = page.nextPageToken,
-                            blogStats = it.blogStats.copy(totalPosts = updatedTotal),
+                            blogStats = it.blogStats.copy(
+                                totalPosts = updatedTotal,
+                                totalPostsIsExact = updatedExact
+                            ),
                             isLoading = false
                         )
                     }
                 }
-                .onFailure { e -> _uiState.update { it.copy(isLoading = false, errorMessage = e.localizedMessage) } }
+                .onFailure { e -> _uiState.update { it.copy(isLoading = false) }; handleApiError(e, "Gagal memuat data.") }
         }
     }
 
     fun setCommentFilter(filter: String) {
+        commentsJob?.cancel()
         _uiState.update { it.copy(commentFilter = filter) }
         val blogId = _uiState.value.selectedBlog?.id ?: return
-        viewModelScope.launch {
+        commentsJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             repository.fetchComments(blogId, filter, pageToken = null)
                 .onSuccess { page ->
+                    if (_uiState.value.selectedBlog?.id != blogId) return@onSuccess
                     _uiState.update {
                         it.copy(
                             comments = page.items,
                             commentsNextPageToken = page.nextPageToken,
-                            blogStats = if (filter == "ALL") it.blogStats.copy(totalComments = page.items.size) else it.blogStats,
+                            blogStats = if (filter == "ALL") {
+                                it.blogStats.copy(
+                                    totalComments = page.items.size,
+                                    totalCommentsIsExact = page.nextPageToken == null
+                                )
+                            } else {
+                                it.blogStats
+                            },
                             isLoading = false
                         )
                     }
                 }
-                .onFailure { e -> _uiState.update { it.copy(isLoading = false, errorMessage = e.localizedMessage) } }
+                .onFailure { e -> _uiState.update { it.copy(isLoading = false) }; handleApiError(e, "Gagal memuat data.") }
         }
     }
 
     // ===== LOCAL OFFLINE DRAFT =====
     fun autoSaveLocalDraft(isPage: Boolean) {
         val editor = _uiState.value.editor
+        if (editor.editingId != null) return
         if (editor.title.isBlank() && editor.content.isBlank()) return
         viewModelScope.launch {
             prefs.saveLocalDraft(
@@ -609,6 +736,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
 
     fun restoreLocalDraft() {
         val draft = _uiState.value.pendingLocalDraft ?: return
+        val mode = if (HtmlFormatter.containsHtmlTags(draft.content)) EditorMode.HTML else EditorMode.WRITER
         _uiState.update {
             it.copy(
                 pendingLocalDraft = null,
@@ -618,6 +746,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     title = draft.title,
                     content = draft.content,
                     labelsText = draft.labelsText,
+                    editorMode = mode,
                     isDraft = true
                 ),
                 infoMessage = "Draf lokal dipulihkan."
@@ -639,19 +768,28 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun prepareNewPostEditor() {
+        val newSessionId = nextSessionId()
+        _uiState.update {
+            it.copy(
+                activeSection = 0,
+                pendingLocalDraft = null,
+                editor = EditorState(sessionId = newSessionId, editorMode = EditorMode.WRITER)
+            )
+        }
         viewModelScope.launch {
             val savedDraft = prefs.getLocalDraft()
-            _uiState.update {
-                it.copy(
-                    activeSection = 0,
-                    pendingLocalDraft = savedDraft?.takeIf { d -> !d.isPage },
-                    editor = EditorState(sessionId = nextSessionId())
-                )
+            _uiState.update { state ->
+                if (state.editor.sessionId == newSessionId) {
+                    state.copy(pendingLocalDraft = savedDraft?.takeIf { d -> !d.isPage })
+                } else {
+                    state
+                }
             }
         }
     }
 
     fun prepareEditPostEditor(post: Post) {
+        val mode = if (HtmlFormatter.containsHtmlTags(post.content)) EditorMode.HTML else EditorMode.WRITER
         _uiState.update {
             it.copy(
                 activeSection = 0,
@@ -662,6 +800,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     title = post.title,
                     content = post.content,
                     labelsText = post.labels?.joinToString(", ") ?: "",
+                    editorMode = mode,
                     isDraft = post.status == "DRAFT",
                     itemUrl = post.url
                 )
@@ -670,19 +809,28 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun prepareNewPageEditor() {
+        val newSessionId = nextSessionId()
+        _uiState.update {
+            it.copy(
+                activeSection = 1,
+                pendingLocalDraft = null,
+                editor = EditorState(sessionId = newSessionId, editorMode = EditorMode.WRITER)
+            )
+        }
         viewModelScope.launch {
             val savedDraft = prefs.getLocalDraft()
-            _uiState.update {
-                it.copy(
-                    activeSection = 1,
-                    pendingLocalDraft = savedDraft?.takeIf { d -> d.isPage },
-                    editor = EditorState(sessionId = nextSessionId())
-                )
+            _uiState.update { state ->
+                if (state.editor.sessionId == newSessionId) {
+                    state.copy(pendingLocalDraft = savedDraft?.takeIf { d -> d.isPage })
+                } else {
+                    state
+                }
             }
         }
     }
 
     fun prepareEditPageEditor(page: Page) {
+        val mode = if (HtmlFormatter.containsHtmlTags(page.content)) EditorMode.HTML else EditorMode.WRITER
         _uiState.update {
             it.copy(
                 activeSection = 1,
@@ -693,6 +841,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     title = page.title,
                     content = page.content,
                     labelsText = "",
+                    editorMode = mode,
                     isDraft = page.status == "DRAFT",
                     itemUrl = page.url
                 )
@@ -704,8 +853,26 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(editor = it.editor.copy(title = value)) }
     }
 
+    fun switchToHtmlEditorMode(convertedHtml: String) {
+        _uiState.update {
+            it.copy(
+                editor = it.editor.copy(
+                    content = convertedHtml,
+                    editorMode = EditorMode.HTML
+                )
+            )
+        }
+    }
+
     fun applyHtmlFromHtmlEditor(html: String) {
-        _uiState.update { it.copy(editor = it.editor.copy(content = html)) }
+        _uiState.update {
+            it.copy(
+                editor = it.editor.copy(
+                    content = html,
+                    editorMode = EditorMode.HTML
+                )
+            )
+        }
     }
 
     fun updateEditorContent(value: String) {
@@ -719,14 +886,22 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     fun saveEditor(
         isPage: Boolean,
         asDraft: Boolean,
+        contentOverride: String? = null,
         scheduledPublishIso: String? = null,
         onSaved: () -> Unit
     ) {
+        if (_uiState.value.editor.isSaving) return
         val blogId = _uiState.value.selectedBlog?.id ?: return
         val editor = _uiState.value.editor
         if (editor.title.isBlank()) {
             _uiState.update { it.copy(errorMessage = "Judul tidak boleh kosong.") }
             return
+        }
+
+        val payloadContent = contentOverride ?: if (editor.editorMode == EditorMode.WRITER) {
+            HtmlFormatter.plainTextToHtml(editor.content)
+        } else {
+            editor.content
         }
 
         _uiState.update { it.copy(editor = it.editor.copy(isSaving = true), errorMessage = null) }
@@ -736,7 +911,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     blogId = blogId,
                     pageId = editor.editingId,
                     title = editor.title.trim(),
-                    content = editor.content,
+                    content = payloadContent,
                     asDraft = asDraft
                 )
             } else {
@@ -748,10 +923,15 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     blogId = blogId,
                     postId = editor.editingId,
                     title = editor.title.trim(),
-                    content = editor.content,
+                    content = payloadContent,
                     labels = labels,
                     asDraft = asDraft,
-                    scheduledPublishIso = scheduledPublishIso
+                    scheduledPublishIso = scheduledPublishIso,
+                    onDraftCreated = { draftId ->
+                        _uiState.update { state ->
+                            state.copy(editor = state.editor.copy(editingId = draftId))
+                        }
+                    }
                 )
             }
 
@@ -766,19 +946,18 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         activeSection = if (isPage) 1 else 0,
                         pendingLocalDraft = null,
-                        editor = it.editor.copy(isSaving = false),
+                        editor = it.editor.copy(
+                            content = payloadContent,
+                            isSaving = false
+                        ),
                         infoMessage = msg
                     )
                 }
                 refreshAllForSelectedBlog()
                 onSaved()
             }.onFailure { err ->
-                _uiState.update {
-                    it.copy(
-                        editor = it.editor.copy(isSaving = false),
-                        errorMessage = "Gagal menyimpan: ${err.localizedMessage}"
-                    )
-                }
+                _uiState.update { it.copy(editor = it.editor.copy(isSaving = false)) }
+                handleApiError(err, "Gagal menyimpan artikel.")
             }
         }
     }
@@ -786,78 +965,114 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     // ===== POST ACTIONS =====
     fun publishPost(postId: String) {
         val blogId = _uiState.value.selectedBlog?.id ?: return
+        val actionKey = "post_pub_$postId"
+        if (!inFlightItemActions.add(actionKey)) return
         viewModelScope.launch {
-            repository.publishPost(blogId, postId)
-                .onSuccess {
-                    _uiState.update { it.copy(infoMessage = "Postingan dipublikasikan.") }
-                    refreshAllForSelectedBlog()
-                }
-                .onFailure { e -> setError(e.localizedMessage ?: "Gagal mempublikasikan postingan.") }
+            try {
+                repository.publishPost(blogId, postId)
+                    .onSuccess {
+                        _uiState.update { it.copy(infoMessage = "Postingan dipublikasikan.") }
+                        refreshAllForSelectedBlog()
+                    }
+                    .onFailure { e -> handleApiError(e, "Gagal mempublikasikan postingan.") }
+            } finally {
+                inFlightItemActions.remove(actionKey)
+            }
         }
     }
 
     fun revertPost(postId: String) {
         val blogId = _uiState.value.selectedBlog?.id ?: return
+        val actionKey = "post_rev_$postId"
+        if (!inFlightItemActions.add(actionKey)) return
         viewModelScope.launch {
-            repository.revertPost(blogId, postId)
-                .onSuccess {
-                    _uiState.update { it.copy(infoMessage = "Postingan dikembalikan ke draf.") }
-                    refreshAllForSelectedBlog()
-                }
-                .onFailure { e -> setError(e.localizedMessage ?: "Gagal mengubah status postingan.") }
+            try {
+                repository.revertPost(blogId, postId)
+                    .onSuccess {
+                        _uiState.update { it.copy(infoMessage = "Postingan dikembalikan ke draf.") }
+                        refreshAllForSelectedBlog()
+                    }
+                    .onFailure { e -> handleApiError(e, "Gagal mengubah status postingan.") }
+            } finally {
+                inFlightItemActions.remove(actionKey)
+            }
         }
     }
 
     fun deletePost(postId: String, useTrash: Boolean = true) {
         val blogId = _uiState.value.selectedBlog?.id ?: return
+        val actionKey = "post_del_$postId"
+        if (!inFlightItemActions.add(actionKey)) return
         viewModelScope.launch {
-            repository.deletePost(blogId, postId, useTrash = useTrash)
-                .onSuccess {
-                    _uiState.update {
-                        it.copy(infoMessage = if (useTrash) "Postingan dipindahkan ke sampah." else "Postingan dihapus permanen.")
+            try {
+                repository.deletePost(blogId, postId, useTrash = useTrash)
+                    .onSuccess {
+                        _uiState.update {
+                            it.copy(infoMessage = if (useTrash) "Postingan dipindahkan ke sampah." else "Postingan dihapus permanen.")
+                        }
+                        refreshAllForSelectedBlog()
                     }
-                    refreshAllForSelectedBlog()
-                }
-                .onFailure { e -> setError(e.localizedMessage ?: "Gagal menghapus postingan.") }
+                    .onFailure { e -> handleApiError(e, "Gagal menghapus postingan.") }
+            } finally {
+                inFlightItemActions.remove(actionKey)
+            }
         }
     }
 
     // ===== PAGE ACTIONS =====
     fun publishPage(pageId: String) {
         val blogId = _uiState.value.selectedBlog?.id ?: return
+        val actionKey = "page_pub_$pageId"
+        if (!inFlightItemActions.add(actionKey)) return
         viewModelScope.launch {
-            repository.publishPage(blogId, pageId)
-                .onSuccess {
-                    _uiState.update { it.copy(infoMessage = "Halaman dipublikasikan.") }
-                    refreshAllForSelectedBlog()
-                }
-                .onFailure { e -> setError(e.localizedMessage ?: "Gagal mempublikasikan halaman.") }
+            try {
+                repository.publishPage(blogId, pageId)
+                    .onSuccess {
+                        _uiState.update { it.copy(infoMessage = "Halaman dipublikasikan.") }
+                        refreshAllForSelectedBlog()
+                    }
+                    .onFailure { e -> handleApiError(e, "Gagal mempublikasikan halaman.") }
+            } finally {
+                inFlightItemActions.remove(actionKey)
+            }
         }
     }
 
     fun revertPage(pageId: String) {
         val blogId = _uiState.value.selectedBlog?.id ?: return
+        val actionKey = "page_rev_$pageId"
+        if (!inFlightItemActions.add(actionKey)) return
         viewModelScope.launch {
-            repository.revertPage(blogId, pageId)
-                .onSuccess {
-                    _uiState.update { it.copy(infoMessage = "Halaman dikembalikan ke draf.") }
-                    refreshAllForSelectedBlog()
-                }
-                .onFailure { e -> setError(e.localizedMessage ?: "Gagal mengubah status halaman.") }
+            try {
+                repository.revertPage(blogId, pageId)
+                    .onSuccess {
+                        _uiState.update { it.copy(infoMessage = "Halaman dikembalikan ke draf.") }
+                        refreshAllForSelectedBlog()
+                    }
+                    .onFailure { e -> handleApiError(e, "Gagal mengubah status halaman.") }
+            } finally {
+                inFlightItemActions.remove(actionKey)
+            }
         }
     }
 
     fun deletePage(pageId: String, useTrash: Boolean = true) {
         val blogId = _uiState.value.selectedBlog?.id ?: return
+        val actionKey = "page_del_$pageId"
+        if (!inFlightItemActions.add(actionKey)) return
         viewModelScope.launch {
-            repository.deletePage(blogId, pageId, useTrash = useTrash)
-                .onSuccess {
-                    _uiState.update {
-                        it.copy(infoMessage = if (useTrash) "Halaman dipindahkan ke sampah." else "Halaman dihapus permanen.")
+            try {
+                repository.deletePage(blogId, pageId, useTrash = useTrash)
+                    .onSuccess {
+                        _uiState.update {
+                            it.copy(infoMessage = if (useTrash) "Halaman dipindahkan ke sampah." else "Halaman dihapus permanen.")
+                        }
+                        refreshAllForSelectedBlog()
                     }
-                    refreshAllForSelectedBlog()
-                }
-                .onFailure { e -> setError(e.localizedMessage ?: "Gagal menghapus halaman.") }
+                    .onFailure { e -> handleApiError(e, "Gagal menghapus halaman.") }
+            } finally {
+                inFlightItemActions.remove(actionKey)
+            }
         }
     }
 
@@ -865,52 +1080,76 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     fun approveComment(comment: Comment) {
         val blogId = _uiState.value.selectedBlog?.id ?: return
         val postId = comment.post?.id ?: return
+        val actionKey = "comment_approveComment_${comment.id}"
+        if (!inFlightItemActions.add(actionKey)) return
         viewModelScope.launch {
-            repository.approveComment(blogId, postId, comment.id)
-                .onSuccess {
-                    _uiState.update { it.copy(infoMessage = "Komentar disetujui.") }
-                    setCommentFilter(_uiState.value.commentFilter)
-                }
-                .onFailure { e -> setError(e.localizedMessage ?: "Gagal menyetujui komentar.") }
+            try {
+                repository.approveComment(blogId, postId, comment.id)
+                    .onSuccess {
+                        _uiState.update { it.copy(infoMessage = "Komentar disetujui.") }
+                        setCommentFilter(_uiState.value.commentFilter)
+                    }
+                    .onFailure { e -> handleApiError(e, "Gagal menyetujui komentar.") }
+            } finally {
+                inFlightItemActions.remove(actionKey)
+            }
         }
     }
 
     fun markCommentAsSpam(comment: Comment) {
         val blogId = _uiState.value.selectedBlog?.id ?: return
         val postId = comment.post?.id ?: return
+        val actionKey = "comment_markCommentAsSpam_${comment.id}"
+        if (!inFlightItemActions.add(actionKey)) return
         viewModelScope.launch {
-            repository.markCommentAsSpam(blogId, postId, comment.id)
-                .onSuccess {
-                    _uiState.update { it.copy(infoMessage = "Komentar ditandai sebagai spam.") }
-                    setCommentFilter(_uiState.value.commentFilter)
-                }
-                .onFailure { e -> setError(e.localizedMessage ?: "Gagal menandai spam.") }
+            try {
+                repository.markCommentAsSpam(blogId, postId, comment.id)
+                    .onSuccess {
+                        _uiState.update { it.copy(infoMessage = "Komentar ditandai sebagai spam.") }
+                        setCommentFilter(_uiState.value.commentFilter)
+                    }
+                    .onFailure { e -> handleApiError(e, "Gagal menandai spam.") }
+            } finally {
+                inFlightItemActions.remove(actionKey)
+            }
         }
     }
 
     fun removeCommentContent(comment: Comment) {
         val blogId = _uiState.value.selectedBlog?.id ?: return
         val postId = comment.post?.id ?: return
+        val actionKey = "comment_removeCommentContent_${comment.id}"
+        if (!inFlightItemActions.add(actionKey)) return
         viewModelScope.launch {
-            repository.removeCommentContent(blogId, postId, comment.id)
-                .onSuccess {
-                    _uiState.update { it.copy(infoMessage = "Isi komentar dihapus.") }
-                    setCommentFilter(_uiState.value.commentFilter)
-                }
-                .onFailure { e -> setError(e.localizedMessage ?: "Gagal menghapus isi komentar.") }
+            try {
+                repository.removeCommentContent(blogId, postId, comment.id)
+                    .onSuccess {
+                        _uiState.update { it.copy(infoMessage = "Isi komentar dihapus.") }
+                        setCommentFilter(_uiState.value.commentFilter)
+                    }
+                    .onFailure { e -> handleApiError(e, "Gagal menghapus isi komentar.") }
+            } finally {
+                inFlightItemActions.remove(actionKey)
+            }
         }
     }
 
     fun deleteComment(comment: Comment) {
         val blogId = _uiState.value.selectedBlog?.id ?: return
         val postId = comment.post?.id ?: return
+        val actionKey = "comment_deleteComment_${comment.id}"
+        if (!inFlightItemActions.add(actionKey)) return
         viewModelScope.launch {
-            repository.deleteComment(blogId, postId, comment.id)
-                .onSuccess {
-                    _uiState.update { it.copy(infoMessage = "Komentar dihapus permanen.") }
-                    setCommentFilter(_uiState.value.commentFilter)
-                }
-                .onFailure { e -> setError(e.localizedMessage ?: "Gagal menghapus komentar.") }
+            try {
+                repository.deleteComment(blogId, postId, comment.id)
+                    .onSuccess {
+                        _uiState.update { it.copy(infoMessage = "Komentar dihapus permanen.") }
+                        setCommentFilter(_uiState.value.commentFilter)
+                    }
+                    .onFailure { e -> handleApiError(e, "Gagal menghapus komentar.") }
+            } finally {
+                inFlightItemActions.remove(actionKey)
+            }
         }
     }
 
@@ -922,11 +1161,40 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(errorMessage = null, infoMessage = null) }
     }
 
+    private fun handleUnauthorized() {
+        RetrofitClient.setAccessToken(null)
+        val currentlyAuthenticated = _uiState.value.isAuthenticated
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                isLoadingMore = false,
+                isCheckingSession = !currentlyAuthenticated,
+                needsSilentAuth = true,
+                isAuthenticated = currentlyAuthenticated,
+                errorMessage = null,
+                infoMessage = if (currentlyAuthenticated) "Memperbarui sesi Google…" else null
+            )
+        }
+    }
+
+    private fun handleApiError(error: Throwable, fallback: String) {
+        if (ErrorMapper.isUnauthorized(error)) {
+            handleUnauthorized()
+        } else {
+            setError(ErrorMapper.toUserMessage(error, fallback))
+        }
+    }
+
     fun logout() {
+        loadBlogsJob?.cancel()
+        cancelDataJobs()
+        inFlightItemActions.clear()
         RetrofitClient.setAccessToken(null)
         viewModelScope.launch {
             prefs.clearSession()
         }
         _uiState.value = BloggerUiState(isCheckingSession = false, autoLoginEnabled = false, needsSilentAuth = false)
     }
+
+    private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 }

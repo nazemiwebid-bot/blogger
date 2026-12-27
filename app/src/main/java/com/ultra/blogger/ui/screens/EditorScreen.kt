@@ -2,18 +2,14 @@ package com.ultra.blogger.ui.screens
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
@@ -40,6 +35,7 @@ import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Share
@@ -47,7 +43,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -55,7 +52,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -67,10 +63,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -84,8 +78,13 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ultra.blogger.ui.components.InsertImageDialog
+import com.ultra.blogger.ui.components.InsertLinkDialog
+import com.ultra.blogger.ui.components.TextUndoRedoController
 import com.ultra.blogger.ui.viewmodel.BloggerViewModel
+import com.ultra.blogger.ui.viewmodel.EditorMode
 import com.ultra.blogger.util.HtmlFormatter
+import com.ultra.blogger.util.IntentHelper
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -100,7 +99,7 @@ fun EditorScreen(
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val editor = uiState.editor
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -112,28 +111,24 @@ fun EditorScreen(
         }
     }
 
-    val contentHasHtml = remember(editor.content) {
-        HtmlFormatter.containsHtmlTags(editor.content)
-    }
+    val isHtmlMode = editor.editorMode == EditorMode.HTML
 
-    var writerField by remember(editor.sessionId, contentHasHtml) {
-        val initialText = if (contentHasHtml) "" else editor.content
+    var writerField by remember(editor.sessionId) {
+        val initialText = if (editor.editorMode == EditorMode.HTML) "" else editor.content
         mutableStateOf(TextFieldValue(initialText, TextRange(initialText.length)))
     }
 
     val initialTitle = remember(editor.sessionId) { editor.title }
     val initialLabels = remember(editor.sessionId) { editor.labelsText }
     val initialContent = remember(editor.sessionId) { editor.content }
-    val currentEffectiveContent = if (contentHasHtml) editor.content else writerField.text
+    val currentEffectiveContent = if (isHtmlMode) editor.content else writerField.text
     val hasUnsavedChanges = editor.title != initialTitle ||
         editor.labelsText != initialLabels ||
         currentEffectiveContent != initialContent
     var showDiscardDialog by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
 
-    val undoStack = remember(editor.sessionId) { mutableStateListOf<TextFieldValue>() }
-    val redoStack = remember(editor.sessionId) { mutableStateListOf<TextFieldValue>() }
-    var lastTypingSnapshotMs by remember(editor.sessionId) { mutableLongStateOf(0L) }
+    val undoRedo = remember(editor.sessionId) { TextUndoRedoController() }
 
     var showImageDialog by remember { mutableStateOf(false) }
     var imageUrlInput by remember { mutableStateOf("") }
@@ -142,9 +137,9 @@ fun EditorScreen(
     var linkUrlInput by remember { mutableStateOf("") }
     var linkTextInput by remember { mutableStateOf("") }
 
-    // Auto-save draf lokal offline setelah berhenti mengetik 1,5 detik
-    LaunchedEffect(editor.title, editor.content, editor.labelsText, hasUnsavedChanges) {
-        if (hasUnsavedChanges && !editor.isSaving) {
+    // Auto-save draf lokal offline hanya untuk artikel baru agar tidak menimpa draf lain saat mengedit artikel lama.
+    LaunchedEffect(editor.title, editor.content, editor.labelsText, hasUnsavedChanges, editor.editingId) {
+        if (hasUnsavedChanges && !editor.isSaving && editor.editingId == null) {
             delay(1500L)
             viewModel.autoSaveLocalDraft(isPage = isPage)
         }
@@ -164,19 +159,8 @@ fun EditorScreen(
         }
     }
 
-    fun pushUndoSnapshot(force: Boolean = false) {
-        val now = System.currentTimeMillis()
-        if (!force && now - lastTypingSnapshotMs <= 800L) return
-        if (undoStack.lastOrNull()?.text != writerField.text) {
-            if (undoStack.size >= 40) undoStack.removeAt(0)
-            undoStack.add(writerField)
-            redoStack.clear()
-        }
-        lastTypingSnapshotMs = now
-    }
-
     fun applyNewWriterText(newText: String, cursorPos: Int) {
-        pushUndoSnapshot(force = true)
+        undoRedo.pushSnapshot(writerField, force = true)
         val clamped = cursorPos.coerceIn(0, newText.length)
         writerField = TextFieldValue(newText, TextRange(clamped))
         viewModel.updateEditorContent(newText)
@@ -188,7 +172,7 @@ fun EditorScreen(
             val isWordBreak = delta == 1 && newValue.text.getOrNull(newValue.selection.start - 1)?.let {
                 it == ' ' || it == '\n'
             } == true
-            pushUndoSnapshot(force = isWordBreak)
+            undoRedo.pushSnapshot(writerField, force = isWordBreak)
         }
         writerField = newValue
         viewModel.updateEditorContent(newValue.text)
@@ -212,36 +196,10 @@ fun EditorScreen(
         applyNewWriterText(newText, pos + snippet.length)
     }
 
-    fun undo() {
-        if (undoStack.isNotEmpty()) {
-            redoStack.add(writerField)
-            val prev = undoStack.removeAt(undoStack.lastIndex)
-            val safeSel = TextRange(
-                prev.selection.start.coerceIn(0, prev.text.length),
-                prev.selection.end.coerceIn(0, prev.text.length)
-            )
-            writerField = prev.copy(selection = safeSel)
-            viewModel.updateEditorContent(prev.text)
-        }
-    }
-
-    fun redo() {
-        if (redoStack.isNotEmpty()) {
-            undoStack.add(writerField)
-            val next = redoStack.removeAt(redoStack.lastIndex)
-            val safeSel = TextRange(
-                next.selection.start.coerceIn(0, next.text.length),
-                next.selection.end.coerceIn(0, next.text.length)
-            )
-            writerField = next.copy(selection = safeSel)
-            viewModel.updateEditorContent(next.text)
-        }
-    }
-
     fun openHtmlMode() {
-        if (!contentHasHtml) {
+        if (!isHtmlMode) {
             val converted = HtmlFormatter.plainTextToHtml(writerField.text)
-            viewModel.updateEditorContent(converted)
+            viewModel.switchToHtmlEditorMode(converted)
         }
         onOpenHtmlEditor()
     }
@@ -251,15 +209,16 @@ fun EditorScreen(
             viewModel.setError("Judul tidak boleh kosong.")
             return
         }
-        val bodyToSave = if (contentHasHtml) {
+        // Konversi ke HTML hanya untuk payload simpan; jangan ubah state editor sebelum request berhasil.
+        val bodyToSave = if (isHtmlMode) {
             editor.content
         } else {
             HtmlFormatter.plainTextToHtml(writerField.text)
         }
-        viewModel.updateEditorContent(bodyToSave)
         viewModel.saveEditor(
             isPage = isPage,
             asDraft = asDraft,
+            contentOverride = bodyToSave,
             scheduledPublishIso = scheduledIso,
             onSaved = onNavigateBack
         )
@@ -280,6 +239,10 @@ fun EditorScreen(
                         val chosen = Calendar.getInstance().apply {
                             set(year, month, day, hour, minute, 0)
                             set(Calendar.MILLISECOND, 0)
+                        }
+                        if (chosen.timeInMillis <= System.currentTimeMillis() + 60_000L) {
+                            viewModel.setError("Waktu jadwal terbit harus minimal 1 menit di masa depan.")
+                            return@TimePickerDialog
                         }
                         val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US)
                         val isoString = isoFormat.format(chosen.time)
@@ -376,7 +339,7 @@ fun EditorScreen(
                                             text = { Text(if (isPage) "Lihat Halaman" else "Lihat Postingan") },
                                             onClick = {
                                                 showMoreMenu = false
-                                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(editor.itemUrl)))
+                                                IntentHelper.openExternalUrl(context, editor.itemUrl)
                                             }
                                         )
                                         DropdownMenuItem(
@@ -384,12 +347,9 @@ fun EditorScreen(
                                             text = { Text("Bagikan Tautan") },
                                             onClick = {
                                                 showMoreMenu = false
-                                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                                    type = "text/plain"
-                                                    putExtra(Intent.EXTRA_SUBJECT, editor.title)
-                                                    putExtra(Intent.EXTRA_TEXT, "${editor.title}\n${editor.itemUrl}")
+                                                editor.itemUrl?.let { url ->
+                                                    IntentHelper.shareTextLink(context, editor.title, url)
                                                 }
-                                                context.startActivity(Intent.createChooser(sendIntent, "Bagikan tautan"))
                                             }
                                         )
                                     }
@@ -416,7 +376,6 @@ fun EditorScreen(
                 .imePadding()
                 .padding(horizontal = 12.dp)
         ) {
-            // Banner pemulihan draf lokal offline
             uiState.pendingLocalDraft?.let { draft ->
                 Spacer(modifier = Modifier.height(6.dp))
                 Card(
@@ -480,7 +439,6 @@ fun EditorScreen(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Toolbar format ringan + tombol buka Editor HTML terpisah
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp),
@@ -493,11 +451,27 @@ fun EditorScreen(
                         .padding(horizontal = 6.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (!contentHasHtml) {
-                        IconButton(onClick = { undo() }, enabled = undoStack.isNotEmpty()) {
+                    if (!isHtmlMode) {
+                        IconButton(
+                            onClick = {
+                                undoRedo.undo(writerField)?.let {
+                                    writerField = it
+                                    viewModel.updateEditorContent(it.text)
+                                }
+                            },
+                            enabled = undoRedo.canUndo
+                        ) {
                             Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
                         }
-                        IconButton(onClick = { redo() }, enabled = redoStack.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                undoRedo.redo(writerField)?.let {
+                                    writerField = it
+                                    viewModel.updateEditorContent(it.text)
+                                }
+                            },
+                            enabled = undoRedo.canRedo
+                        ) {
                             Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
                         }
                         IconButton(onClick = { wrapWriterSelection("**", "**") }) {
@@ -543,7 +517,7 @@ fun EditorScreen(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            if (contentHasHtml) {
+            if (isHtmlMode) {
                 val readableText = remember(editor.content) {
                     HtmlFormatter.htmlToReadableText(editor.content)
                 }
@@ -614,13 +588,23 @@ fun EditorScreen(
         AlertDialog(
             onDismissRequest = { showDiscardDialog = false },
             title = { Text("Buang Perubahan?") },
-            text = { Text("Perubahan yang belum disimpan ke Blogger akan tetap tersimpan sementara di draf lokal, atau buang sekarang.") },
+            text = {
+                Text(
+                    if (editor.editingId == null) {
+                        "Perubahan yang belum disimpan ke Blogger akan dibuang termasuk draf lokal."
+                    } else {
+                        "Perubahan pada artikel ini yang belum disimpan ke Blogger akan dibuang."
+                    }
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showDiscardDialog = false
-                    viewModel.discardLocalDraft()
+                    if (editor.editingId == null) {
+                        viewModel.discardLocalDraft()
+                    }
                     onNavigateBack()
-                }) { Text("Buang") }
+                }) { Text("Buang", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showDiscardDialog = false }) { Text("Lanjut Menulis") }
@@ -629,97 +613,48 @@ fun EditorScreen(
     }
 
     if (showImageDialog) {
-        AlertDialog(
-            onDismissRequest = { showImageDialog = false },
-            title = { Text("Sisipkan Gambar") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { imagePickerLauncher.launch("image/*") },
-                        enabled = !editor.isUploadingImage,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (editor.isUploadingImage) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Mengunggah...")
-                        } else {
-                            Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Upload dari Galeri HP")
-                        }
-                    }
-                    OutlinedTextField(
-                        value = imageUrlInput,
-                        onValueChange = { imageUrlInput = it },
-                        label = { Text("URL Gambar (https://...)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = imageAltInput,
-                        onValueChange = { imageAltInput = it },
-                        label = { Text("Teks Alternatif (alt)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+        InsertImageDialog(
+            imageUrl = imageUrlInput,
+            imageAlt = imageAltInput,
+            isUploading = editor.isUploadingImage,
+            onUrlChange = { imageUrlInput = it },
+            onAltChange = { imageAltInput = it },
+            onPickFromGallery = { imagePickerLauncher.launch("image/*") },
+            onConfirm = {
+                val safeUrl = HtmlFormatter.sanitizeUrl(imageUrlInput)
+                if (safeUrl != null) {
+                    val alt = imageAltInput.trim()
+                    insertWriterSnippet("\n\n![$alt]($safeUrl)\n\n")
+                } else if (imageUrlInput.isNotBlank()) {
+                    viewModel.setError("URL gambar tidak valid. Gunakan awalan https:// atau http://.")
                 }
+                imageUrlInput = ""
+                imageAltInput = ""
+                showImageDialog = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (imageUrlInput.isNotBlank()) {
-                        val url = imageUrlInput.trim()
-                        val alt = imageAltInput.trim()
-                        insertWriterSnippet("\n\n![$alt]($url)\n\n")
-                    }
-                    imageUrlInput = ""
-                    imageAltInput = ""
-                    showImageDialog = false
-                }) { Text("Sisipkan") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showImageDialog = false }) { Text("Batal") }
-            }
+            onDismiss = { showImageDialog = false }
         )
     }
 
     if (showLinkDialog) {
-        AlertDialog(
-            onDismissRequest = { showLinkDialog = false },
-            title = { Text("Sisipkan Tautan") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = linkTextInput,
-                        onValueChange = { linkTextInput = it },
-                        label = { Text("Teks Tautan") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = linkUrlInput,
-                        onValueChange = { linkUrlInput = it },
-                        label = { Text("URL Tujuan (https://...)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+        InsertLinkDialog(
+            linkText = linkTextInput,
+            linkUrl = linkUrlInput,
+            onTextChange = { linkTextInput = it },
+            onUrlChange = { linkUrlInput = it },
+            onConfirm = {
+                val safeUrl = HtmlFormatter.sanitizeUrl(linkUrlInput)
+                if (safeUrl != null) {
+                    val label = linkTextInput.ifBlank { safeUrl }.trim()
+                    insertWriterSnippet("[$label]($safeUrl)")
+                } else if (linkUrlInput.isNotBlank()) {
+                    viewModel.setError("URL tautan tidak valid. Gunakan awalan https:// atau http://.")
                 }
+                linkTextInput = ""
+                linkUrlInput = ""
+                showLinkDialog = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (linkUrlInput.isNotBlank()) {
-                        val url = linkUrlInput.trim()
-                        val label = linkTextInput.ifBlank { url }.trim()
-                        insertWriterSnippet("[$label]($url)")
-                    }
-                    linkTextInput = ""
-                    linkUrlInput = ""
-                    showLinkDialog = false
-                }) { Text("Sisipkan") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLinkDialog = false }) { Text("Batal") }
-            }
+            onDismiss = { showLinkDialog = false }
         )
     }
 }

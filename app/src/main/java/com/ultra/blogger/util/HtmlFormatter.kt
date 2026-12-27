@@ -11,10 +11,20 @@ object HtmlFormatter {
         "html", "head", "body", "div", "section", "article", "header", "footer",
         "main", "nav", "aside", "p", "h1", "h2", "h3", "h4", "h5", "h6",
         "ul", "ol", "li", "table", "thead", "tbody", "tfoot", "tr", "td", "th",
-        "blockquote", "pre", "figure", "figcaption", "form"
+        "blockquote", "pre", "figure", "figcaption", "form", "script", "style"
     )
-    private val tokenRegex = Regex("(<!--.*?-->|</?[^>]+>|[^<]+)", setOf(RegexOption.DOT_MATCHES_ALL))
-    private val htmlTagDetectRegex = Regex("<[a-zA-Z!/][^>]*>")
+    private val rawWhitespaceTags = setOf("pre", "script", "style")
+
+    private val knownHtmlTagPattern =
+        "a|abbr|address|article|aside|b|blockquote|body|br|button|caption|cite|code|col|colgroup|" +
+            "dd|del|details|div|dl|dt|em|figcaption|figure|footer|form|h[1-6]|head|header|hr|html|" +
+            "i|iframe|img|input|ins|kbd|label|li|link|main|mark|meta|nav|ol|p|picture|pre|q|s|" +
+            "script|section|select|small|source|span|strong|style|sub|summary|sup|table|tbody|td|" +
+            "textarea|tfoot|th|thead|time|title|tr|u|ul|var|video|wbr"
+    private val htmlTagDetectRegex = Regex(
+        "(<!--.*?-->|</?(?:$knownHtmlTagPattern)(?:\\s[^>]*)?/?>)",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
     private val paragraphSplitRegex = Regex("\\r?\\n\\s*\\r?\\n")
     private val mdImageRegex = Regex("!\\[([^\\]]*)]\\(([^)\\s]+)\\)")
     private val mdLinkRegex = Regex("\\[([^\\]]+)]\\(([^)\\s]+)\\)")
@@ -25,9 +35,49 @@ object HtmlFormatter {
         return htmlTagDetectRegex.containsMatchIn(text)
     }
 
+    fun escapeHtml(text: String): String {
+        val sb = StringBuilder(text.length + 16)
+        for (ch in text) {
+            when (ch) {
+                '&' -> sb.append("&amp;")
+                '<' -> sb.append("&lt;")
+                '>' -> sb.append("&gt;")
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    fun escapeAttribute(value: String): String {
+        val sb = StringBuilder(value.length + 16)
+        for (ch in value) {
+            when (ch) {
+                '&' -> sb.append("&amp;")
+                '<' -> sb.append("&lt;")
+                '>' -> sb.append("&gt;")
+                '"' -> sb.append("&quot;")
+                '\'' -> sb.append("&#39;")
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    fun sanitizeUrl(rawUrl: String): String? {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return null
+        val lower = trimmed.lowercase()
+        val isSafe = lower.startsWith("https://") ||
+            lower.startsWith("http://") ||
+            lower.startsWith("mailto:") ||
+            lower.startsWith("/") ||
+            lower.startsWith("#")
+        return if (isSafe) trimmed else null
+    }
+
     /**
-     * Mengubah teks dari Mode Penulis (teks biasa / Markdown ringan) menjadi HTML rapi.
-     * Jika teks sudah mengandung tag HTML, format ulang saja tanpa membungkus ganda.
+     * Mengubah teks dari Mode Penulis (teks biasa / Markdown ringan) menjadi HTML aman & rapi.
+     * Jika teks sudah terdeteksi sebagai HTML lengkap, hanya di-pretty-print.
      */
     fun plainTextToHtml(text: String): String {
         val trimmed = text.trim()
@@ -70,30 +120,47 @@ object HtmlFormatter {
     }
 
     private fun applyInlineMarkdown(line: String): String {
-        var result = line
-        result = mdImageRegex.replace(result) { match ->
-            val alt = match.groupValues[1]
-            val url = match.groupValues[2]
-            "<img src=\"$url\" alt=\"$alt\" style=\"max-width:100%;\" />"
+        val placeholders = mutableListOf<String>()
+        fun stash(htmlFragment: String): String {
+            val idx = placeholders.size
+            placeholders.add(htmlFragment)
+            return "\u0000UB_TOKEN_${idx}\u0000"
+        }
+
+        // Ganti gambar & tautan terlebih dulu lalu escape sisa teks biasa.
+        var result = mdImageRegex.replace(line) { match ->
+            val alt = escapeAttribute(match.groupValues[1])
+            val safeUrl = sanitizeUrl(match.groupValues[2])
+            if (safeUrl != null) {
+                stash("<img src=\"${escapeAttribute(safeUrl)}\" alt=\"$alt\" style=\"max-width:100%;\" />")
+            } else {
+                match.value
+            }
         }
         result = mdLinkRegex.replace(result) { match ->
-            val label = match.groupValues[1]
-            val url = match.groupValues[2]
-            "<a href=\"$url\" target=\"_blank\">$label</a>"
+            val label = escapeHtml(match.groupValues[1])
+            val safeUrl = sanitizeUrl(match.groupValues[2])
+            if (safeUrl != null) {
+                stash("<a href=\"${escapeAttribute(safeUrl)}\" target=\"_blank\" rel=\"noopener noreferrer\">$label</a>")
+            } else {
+                match.value
+            }
         }
-        result = mdBoldRegex.replace(result) { match ->
-            "<b>${match.groupValues[1]}</b>"
-        }
-        result = mdItalicRegex.replace(result) { match ->
-            "<i>${match.groupValues[1]}</i>"
+
+        result = escapeHtml(result)
+        result = mdBoldRegex.replace(result) { match -> "<b>${match.groupValues[1]}</b>" }
+        result = mdItalicRegex.replace(result) { match -> "<i>${match.groupValues[1]}</i>" }
+
+        for (i in placeholders.indices) {
+            result = result.replace("\u0000UB_TOKEN_${i}\u0000", placeholders[i])
         }
         return result
     }
 
     /**
-     * Mengubah HTML menjadi teks biasa yang nyaman dibaca di Mode Penulis.
+     * Mengubah HTML menjadi teks biasa yang aman untuk snippet daftar dan statistik.
      */
-    fun htmlToReadableText(html: String): String {
+    fun toPlainText(html: String): String {
         if (html.isBlank()) return ""
         return Html.fromHtml(html, Html.FROM_HTML_MODE_COMPACT)
             .toString()
@@ -101,43 +168,110 @@ object HtmlFormatter {
             .trim()
     }
 
+    fun htmlToReadableText(html: String): String = toPlainText(html)
+
+    /**
+     * Tokenizer HTML sederhana yang menghormati tanda kutip pada atribut (misal '>' di dalam "...").
+     */
+    private fun tokenizeHtml(rawHtml: String): List<String> {
+        val tokens = mutableListOf<String>()
+        var i = 0
+        val len = rawHtml.length
+        while (i < len) {
+            if (rawHtml[i] == '<') {
+                if (rawHtml.startsWith("<!--", i)) {
+                    val end = rawHtml.indexOf("-->", i + 4)
+                    if (end == -1) {
+                        tokens.add(rawHtml.substring(i))
+                        break
+                    } else {
+                        tokens.add(rawHtml.substring(i, end + 3))
+                        i = end + 3
+                    }
+                } else {
+                    var j = i + 1
+                    var quote: Char? = null
+                    while (j < len) {
+                        val c = rawHtml[j]
+                        if (quote != null) {
+                            if (c == quote) quote = null
+                        } else if (c == '"' || c == '\'') {
+                            quote = c
+                        } else if (c == '>') {
+                            j++
+                            break
+                        }
+                        j++
+                    }
+                    tokens.add(rawHtml.substring(i, j))
+                    i = j
+                }
+            } else {
+                val nextTag = rawHtml.indexOf('<', i)
+                if (nextTag == -1) {
+                    tokens.add(rawHtml.substring(i))
+                    break
+                } else {
+                    tokens.add(rawHtml.substring(i, nextTag))
+                    i = nextTag
+                }
+            }
+        }
+        return tokens
+    }
+
     fun prettyPrint(rawHtml: String): String {
         if (rawHtml.isBlank()) return ""
         val sb = StringBuilder()
         var indent = 0
-        var insidePre = false
+        var activeRawTag: String? = null
 
-        tokenRegex.findAll(rawHtml).forEach { match ->
-            val token = match.value
+        tokenizeHtml(rawHtml).forEach { token ->
             if (token.startsWith("<!--")) {
-                appendIndent(sb, indent)
-                sb.append(token.trim()).append('\n')
-            } else if (token.startsWith("</")) {
-                val tagName = token.removePrefix("</").substringBefore('>').substringBefore(' ').trim().lowercase()
-                if (tagName == "pre") insidePre = false
-                if (tagName in blockTags) {
-                    indent = (indent - 1).coerceAtLeast(0)
-                    if (!insidePre) appendIndent(sb, indent)
-                    sb.append(token.trim()).append('\n')
+                if (activeRawTag != null) {
+                    sb.append(token)
                 } else {
-                    sb.append(token.trim())
-                }
-            } else if (token.startsWith("<")) {
-                val clean = token.removePrefix("<").substringBefore('>').trim()
-                val tagName = clean.substringBefore(' ').removeSuffix("/").lowercase()
-                val selfClosing = token.trimEnd().endsWith("/>") || tagName in voidTags
-                if (tagName in blockTags && !insidePre) {
                     appendIndent(sb, indent)
                     sb.append(token.trim()).append('\n')
-                    if (!selfClosing) indent++
-                    if (tagName == "pre") insidePre = true
-                } else if (tagName == "br" && !insidePre) {
-                    sb.append(token.trim()).append('\n')
-                } else {
+                }
+            } else if (token.startsWith("</")) {
+                val tagName = token.removePrefix("</").substringBefore('>').trim().substringBefore(' ').lowercase()
+                if (activeRawTag != null && tagName != activeRawTag) {
                     sb.append(token)
+                } else {
+                    if (tagName == activeRawTag) activeRawTag = null
+                    if (tagName in blockTags) {
+                        indent = (indent - 1).coerceAtLeast(0)
+                        appendIndent(sb, indent)
+                        sb.append(token.trim()).append('\n')
+                    } else {
+                        sb.append(token.trim())
+                    }
+                }
+            } else if (token.startsWith("<")) {
+                if (activeRawTag != null) {
+                    sb.append(token)
+                } else {
+                    val clean = token.removePrefix("<").removeSuffix(">").trim()
+                    val tagName = clean.substringBefore(' ').substringBefore('\n').removeSuffix("/").lowercase()
+                    val selfClosing = token.trimEnd().endsWith("/>") || tagName in voidTags
+                    if (tagName in blockTags) {
+                        appendIndent(sb, indent)
+                        sb.append(token.trim()).append('\n')
+                        if (!selfClosing) {
+                            indent++
+                            if (tagName in rawWhitespaceTags) {
+                                activeRawTag = tagName
+                            }
+                        }
+                    } else if (tagName == "br") {
+                        sb.append(token.trim()).append('\n')
+                    } else {
+                        sb.append(token)
+                    }
                 }
             } else {
-                if (insidePre) {
+                if (activeRawTag != null) {
                     sb.append(token)
                 } else {
                     val trimmed = token.trim()

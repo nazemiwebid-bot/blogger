@@ -37,18 +37,16 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Gunakan keystore rilis jika disediakan via env/Secrets, atau fallback ke debug keystore
-            // agar APK rilis tetap bertanda tangan dan bisa langsung dipasang di HP Android.
+            // Jangan fallback diam-diam ke debug keystore agar APK rilis tidak salah tanda tangan.
             val releaseConfig = signingConfigs.getByName("release")
-            signingConfig = if (releaseConfig.storeFile != null) {
-                releaseConfig
-            } else {
-                signingConfigs.getByName("debug")
+            if (releaseConfig.storeFile != null) {
+                signingConfig = releaseConfig
             }
         }
     }
@@ -62,12 +60,14 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
@@ -87,5 +87,6 @@ dependencies {
     implementation(libs.play.services.auth)
     implementation(libs.androidx.datastore.preferences)
 
+    testImplementation(libs.junit)
     debugImplementation(libs.androidx.ui.tooling)
 }

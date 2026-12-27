@@ -1,6 +1,5 @@
 package com.ultra.blogger.ui.screens
 
-import android.text.Html
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,7 +16,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Report
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -38,6 +36,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.ultra.blogger.data.model.Comment
 import com.ultra.blogger.data.model.Post
+import com.ultra.blogger.ui.components.StatusBadge
+import com.ultra.blogger.util.HtmlFormatter
 import com.ultra.blogger.util.PostStatsHelper
 
 @Composable
@@ -95,11 +95,12 @@ fun CommentsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(comments, key = { it.id }) { comment ->
+                items(comments.distinctBy { it.id }, key = { it.id }) { comment ->
                     val parentPost = comment.post?.id?.let { postMap[it] }
                     val plainContent = remember(comment.content) {
-                        Html.fromHtml(comment.content, Html.FROM_HTML_MODE_COMPACT).toString().trim()
+                        HtmlFormatter.toPlainText(comment.content)
                     }
+                    val statusUpper = (comment.status ?: "LIVE").uppercase()
 
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(14.dp)) {
@@ -113,9 +114,10 @@ fun CommentsScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
-                                AssistChip(
-                                    onClick = {},
-                                    label = { Text(comment.status ?: "LIVE") }
+                                StatusBadge(
+                                    label = statusUpper,
+                                    isDraft = statusUpper == "PENDING",
+                                    isWarning = statusUpper == "SPAM"
                                 )
                             }
                             if (parentPost != null) {
@@ -139,7 +141,7 @@ fun CommentsScreen(
                                 horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (comment.status == "PENDING" || comment.status == "SPAM") {
+                                if (statusUpper == "PENDING" || statusUpper == "SPAM") {
                                     IconButton(onClick = { onApprove(comment) }) {
                                         Icon(Icons.Default.CheckCircle, contentDescription = "Setujui")
                                     }
@@ -187,7 +189,7 @@ fun CommentsScreen(
                 TextButton(onClick = {
                     onDelete(comment)
                     pendingDelete = null
-                }) { Text("Hapus Permanen") }
+                }) { Text("Hapus Permanen", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = {

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,16 +28,12 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.WrapText
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -48,10 +43,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -64,6 +57,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ultra.blogger.ui.components.InsertImageDialog
+import com.ultra.blogger.ui.components.InsertLinkDialog
+import com.ultra.blogger.ui.components.TextUndoRedoController
 import com.ultra.blogger.ui.theme.HtmlEditorAccent
 import com.ultra.blogger.ui.theme.HtmlEditorBg
 import com.ultra.blogger.ui.theme.HtmlEditorGutterBg
@@ -79,7 +75,7 @@ fun HtmlEditorScreen(
     viewModel: BloggerViewModel,
     onNavigateBack: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val editor = uiState.editor
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -98,9 +94,7 @@ fun HtmlEditorScreen(
     var htmlWordWrap by remember { mutableStateOf(true) }
     var showDiscardDialog by remember { mutableStateOf(false) }
 
-    val undoStack = remember(editor.sessionId) { mutableStateListOf<TextFieldValue>() }
-    val redoStack = remember(editor.sessionId) { mutableStateListOf<TextFieldValue>() }
-    var lastTypingSnapshotMs by remember(editor.sessionId) { mutableLongStateOf(0L) }
+    val undoRedo = remember(editor.sessionId) { TextUndoRedoController() }
 
     var showImageDialog by remember { mutableStateOf(false) }
     var imageUrlInput by remember { mutableStateOf("") }
@@ -125,19 +119,8 @@ fun HtmlEditorScreen(
 
     val hasChanges = htmlField.text != initialHtml
 
-    fun pushUndoSnapshot(force: Boolean = false) {
-        val now = System.currentTimeMillis()
-        if (!force && now - lastTypingSnapshotMs <= 800L) return
-        if (undoStack.lastOrNull()?.text != htmlField.text) {
-            if (undoStack.size >= 40) undoStack.removeAt(0)
-            undoStack.add(htmlField)
-            redoStack.clear()
-        }
-        lastTypingSnapshotMs = now
-    }
-
     fun applyNewText(newText: String, cursorPos: Int) {
-        pushUndoSnapshot(force = true)
+        undoRedo.pushSnapshot(htmlField, force = true)
         val clamped = cursorPos.coerceIn(0, newText.length)
         htmlField = TextFieldValue(newText, TextRange(clamped))
     }
@@ -148,33 +131,9 @@ fun HtmlEditorScreen(
             val isWordBreak = delta == 1 && newValue.text.getOrNull(newValue.selection.start - 1)?.let {
                 it == ' ' || it == '\n' || it == '>'
             } == true
-            pushUndoSnapshot(force = isWordBreak)
+            undoRedo.pushSnapshot(htmlField, force = isWordBreak)
         }
         htmlField = newValue
-    }
-
-    fun undo() {
-        if (undoStack.isNotEmpty()) {
-            redoStack.add(htmlField)
-            val prev = undoStack.removeAt(undoStack.lastIndex)
-            val safeSel = TextRange(
-                prev.selection.start.coerceIn(0, prev.text.length),
-                prev.selection.end.coerceIn(0, prev.text.length)
-            )
-            htmlField = prev.copy(selection = safeSel)
-        }
-    }
-
-    fun redo() {
-        if (redoStack.isNotEmpty()) {
-            undoStack.add(htmlField)
-            val next = redoStack.removeAt(redoStack.lastIndex)
-            val safeSel = TextRange(
-                next.selection.start.coerceIn(0, next.text.length),
-                next.selection.end.coerceIn(0, next.text.length)
-            )
-            htmlField = next.copy(selection = safeSel)
-        }
     }
 
     fun wrapSelection(prefix: String, suffix: String) {
@@ -271,18 +230,24 @@ fun HtmlEditorScreen(
                     .padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = { undo() }, enabled = undoStack.isNotEmpty()) {
+                IconButton(
+                    onClick = { undoRedo.undo(htmlField)?.let { htmlField = it } },
+                    enabled = undoRedo.canUndo
+                ) {
                     Icon(
                         Icons.AutoMirrored.Filled.Undo,
                         contentDescription = "Undo",
-                        tint = if (undoStack.isNotEmpty()) HtmlEditorText else HtmlEditorLineNum
+                        tint = if (undoRedo.canUndo) HtmlEditorText else HtmlEditorLineNum
                     )
                 }
-                IconButton(onClick = { redo() }, enabled = redoStack.isNotEmpty()) {
+                IconButton(
+                    onClick = { undoRedo.redo(htmlField)?.let { htmlField = it } },
+                    enabled = undoRedo.canRedo
+                ) {
                     Icon(
                         Icons.AutoMirrored.Filled.Redo,
                         contentDescription = "Redo",
-                        tint = if (redoStack.isNotEmpty()) HtmlEditorText else HtmlEditorLineNum
+                        tint = if (undoRedo.canRedo) HtmlEditorText else HtmlEditorLineNum
                     )
                 }
                 TextButton(onClick = {
@@ -429,97 +394,50 @@ fun HtmlEditorScreen(
     }
 
     if (showImageDialog) {
-        AlertDialog(
-            onDismissRequest = { showImageDialog = false },
-            title = { Text("Sisipkan Gambar") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { imagePickerLauncher.launch("image/*") },
-                        enabled = !editor.isUploadingImage,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (editor.isUploadingImage) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Mengunggah...")
-                        } else {
-                            Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Upload dari Galeri HP")
-                        }
-                    }
-                    OutlinedTextField(
-                        value = imageUrlInput,
-                        onValueChange = { imageUrlInput = it },
-                        label = { Text("URL Gambar (https://...)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = imageAltInput,
-                        onValueChange = { imageAltInput = it },
-                        label = { Text("Teks Alternatif (alt)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+        InsertImageDialog(
+            imageUrl = imageUrlInput,
+            imageAlt = imageAltInput,
+            isUploading = editor.isUploadingImage,
+            onUrlChange = { imageUrlInput = it },
+            onAltChange = { imageAltInput = it },
+            onPickFromGallery = { imagePickerLauncher.launch("image/*") },
+            onConfirm = {
+                val safeUrl = HtmlFormatter.sanitizeUrl(imageUrlInput)
+                if (safeUrl != null) {
+                    val escapedUrl = HtmlFormatter.escapeAttribute(safeUrl)
+                    val escapedAlt = HtmlFormatter.escapeAttribute(imageAltInput.trim())
+                    insertAtCursor("<img src=\"$escapedUrl\" alt=\"$escapedAlt\" style=\"max-width:100%;\" />\n")
+                } else if (imageUrlInput.isNotBlank()) {
+                    viewModel.setError("URL gambar tidak valid. Gunakan awalan https:// atau http://.")
                 }
+                imageUrlInput = ""
+                imageAltInput = ""
+                showImageDialog = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (imageUrlInput.isNotBlank()) {
-                        val url = imageUrlInput.trim()
-                        val alt = imageAltInput.trim()
-                        insertAtCursor("<img src=\"$url\" alt=\"$alt\" style=\"max-width:100%;\" />\n")
-                    }
-                    imageUrlInput = ""
-                    imageAltInput = ""
-                    showImageDialog = false
-                }) { Text("Sisipkan") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showImageDialog = false }) { Text("Batal") }
-            }
+            onDismiss = { showImageDialog = false }
         )
     }
 
     if (showLinkDialog) {
-        AlertDialog(
-            onDismissRequest = { showLinkDialog = false },
-            title = { Text("Sisipkan Tautan") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = linkTextInput,
-                        onValueChange = { linkTextInput = it },
-                        label = { Text("Teks Tautan") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = linkUrlInput,
-                        onValueChange = { linkUrlInput = it },
-                        label = { Text("URL Tujuan (https://...)") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+        InsertLinkDialog(
+            linkText = linkTextInput,
+            linkUrl = linkUrlInput,
+            onTextChange = { linkTextInput = it },
+            onUrlChange = { linkUrlInput = it },
+            onConfirm = {
+                val safeUrl = HtmlFormatter.sanitizeUrl(linkUrlInput)
+                if (safeUrl != null) {
+                    val escapedUrl = HtmlFormatter.escapeAttribute(safeUrl)
+                    val escapedLabel = HtmlFormatter.escapeHtml(linkTextInput.ifBlank { safeUrl }.trim())
+                    insertAtCursor("<a href=\"$escapedUrl\" target=\"_blank\" rel=\"noopener noreferrer\">$escapedLabel</a>")
+                } else if (linkUrlInput.isNotBlank()) {
+                    viewModel.setError("URL tautan tidak valid. Gunakan awalan https:// atau http://.")
                 }
+                linkTextInput = ""
+                linkUrlInput = ""
+                showLinkDialog = false
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (linkUrlInput.isNotBlank()) {
-                        val url = linkUrlInput.trim()
-                        val label = linkTextInput.ifBlank { url }.trim()
-                        insertAtCursor("<a href=\"$url\" target=\"_blank\">$label</a>")
-                    }
-                    linkTextInput = ""
-                    linkUrlInput = ""
-                    showLinkDialog = false
-                }) { Text("Sisipkan") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLinkDialog = false }) { Text("Batal") }
-            }
+            onDismiss = { showLinkDialog = false }
         )
     }
 }

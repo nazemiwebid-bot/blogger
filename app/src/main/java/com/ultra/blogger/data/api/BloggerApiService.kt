@@ -16,8 +16,8 @@ import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.PATCH
 import retrofit2.http.POST
-import retrofit2.http.PUT
 import retrofit2.http.Path
 import retrofit2.http.Query
 
@@ -70,7 +70,7 @@ interface BloggerApiService {
         @Body post: PostRequest
     ): Post
 
-    @PUT("blogs/{blogId}/posts/{postId}")
+    @PATCH("blogs/{blogId}/posts/{postId}")
     suspend fun updatePost(
         @Path("blogId") blogId: String,
         @Path("postId") postId: String,
@@ -114,7 +114,7 @@ interface BloggerApiService {
         @Body page: PageRequest
     ): Page
 
-    @PUT("blogs/{blogId}/pages/{pageId}")
+    @PATCH("blogs/{blogId}/pages/{pageId}")
     suspend fun updatePage(
         @Path("blogId") blogId: String,
         @Path("pageId") pageId: String,
