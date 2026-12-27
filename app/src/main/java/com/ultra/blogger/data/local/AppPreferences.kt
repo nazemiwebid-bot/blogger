@@ -2,6 +2,7 @@ package com.ultra.blogger.data.local
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -26,6 +27,7 @@ class AppPreferences(private val context: Context) {
         val SELECTED_BLOG_ID = stringPreferencesKey("selected_blog_id")
         val AUTO_LOGIN_ENABLED = booleanPreferencesKey("auto_login_enabled")
         val DRIVE_MEDIA_FOLDER_ID = stringPreferencesKey("drive_media_folder_id")
+        val ACTIVE_SECTION = intPreferencesKey("active_section")
 
         // Kunci lama yang tidak lagi dipakai — dibersihkan saat sesi diperbarui/logout.
         private val LEGACY_LAST_ACCESS_TOKEN = stringPreferencesKey("last_access_token")
@@ -61,6 +63,16 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    suspend fun getActiveSection(): Int {
+        return context.dataStore.data.firstOrNull()?.get(ACTIVE_SECTION) ?: 0
+    }
+
+    suspend fun saveActiveSection(section: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[ACTIVE_SECTION] = section
+        }
+    }
+
     suspend fun saveSelectedBlogId(blogId: String) {
         context.dataStore.edit { prefs ->
             prefs[SELECTED_BLOG_ID] = blogId
@@ -82,6 +94,7 @@ class AppPreferences(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[AUTO_LOGIN_ENABLED] = false
             prefs.remove(DRIVE_MEDIA_FOLDER_ID)
+            prefs.remove(ACTIVE_SECTION)
             removeLegacyKeys(prefs)
         }
     }

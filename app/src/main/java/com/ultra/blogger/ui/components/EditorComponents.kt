@@ -1,6 +1,7 @@
 package com.ultra.blogger.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,8 +11,19 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Publish
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Unpublished
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -21,7 +33,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
@@ -109,6 +125,7 @@ fun InsertImageDialog(
     imageUrl: String,
     imageAlt: String,
     isUploading: Boolean,
+    errorMessage: String? = null,
     onUrlChange: (String) -> Unit,
     onAltChange: (String) -> Unit,
     onPickFromGallery: () -> Unit,
@@ -134,6 +151,13 @@ fun InsertImageDialog(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(stringResource(R.string.dialog_upload_gallery))
                     }
+                }
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
                 OutlinedTextField(
                     value = imageUrl,
@@ -203,4 +227,97 @@ fun InsertLinkDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         }
     )
+}
+
+@Composable
+fun ItemActionsMenu(
+    hasUrl: Boolean,
+    isDraft: Boolean,
+    onOpenExternal: () -> Unit,
+    onShare: () -> Unit,
+    onEdit: () -> Unit,
+    onPublish: () -> Unit,
+    onRevert: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box(modifier = modifier) {
+        IconButton(
+            onClick = { expanded = true },
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.MoreVert,
+                contentDescription = "Menu opsi"
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            if (hasUrl) {
+                DropdownMenuItem(
+                    text = { Text("Lihat") },
+                    leadingIcon = { Icon(Icons.Default.OpenInBrowser, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        onOpenExternal()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Bagikan") },
+                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        onShare()
+                    }
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("Edit") },
+                leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                onClick = {
+                    expanded = false
+                    onEdit()
+                }
+            )
+            if (isDraft) {
+                DropdownMenuItem(
+                    text = { Text("Publikasikan") },
+                    leadingIcon = { Icon(Icons.Default.Publish, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        onPublish()
+                    }
+                )
+            } else {
+                DropdownMenuItem(
+                    text = { Text("Jadikan Draf") },
+                    leadingIcon = { Icon(Icons.Default.Unpublished, contentDescription = null) },
+                    onClick = {
+                        expanded = false
+                        onRevert()
+                    }
+                )
+            }
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text("Hapus", color = MaterialTheme.colorScheme.error) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onDelete()
+                }
+            )
+        }
+    }
 }

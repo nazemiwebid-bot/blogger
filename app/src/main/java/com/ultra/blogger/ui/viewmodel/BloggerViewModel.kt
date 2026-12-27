@@ -103,23 +103,39 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val autoLogin = prefs.autoLoginEnabled.firstOrNull() ?: false
             val savedDraft = prefs.getLocalDraft()
-            _uiState.update {
-                it.copy(
-                    autoLoginEnabled = autoLogin,
-                    pendingLocalDraft = savedDraft
-                )
-            }
+            val savedSection = prefs.getActiveSection().coerceIn(0, 2)
             if (autoLogin) {
-                // Token tidak disimpan plaintext; lakukan silent authorization lewat Google Play Services.
-                _uiState.update { it.copy(isCheckingSession = true, needsSilentAuth = true) }
+                // Langsung masuk ke halaman terakhir tanpa layar "Memulihkan sesi…"; token diperbarui senyap di latar belakang.
+                _uiState.update {
+                    it.copy(
+                        autoLoginEnabled = true,
+                        pendingLocalDraft = savedDraft,
+                        activeSection = savedSection,
+                        isAuthenticated = true,
+                        isCheckingSession = false,
+                        needsSilentAuth = true,
+                        isLoading = true
+                    )
+                }
             } else {
-                _uiState.update { it.copy(isCheckingSession = false) }
+                _uiState.update {
+                    it.copy(
+                        autoLoginEnabled = false,
+                        pendingLocalDraft = savedDraft,
+                        isAuthenticated = false,
+                        isCheckingSession = false
+                    )
+                }
             }
         }
     }
 
     fun setActiveSection(section: Int) {
-        _uiState.update { it.copy(activeSection = section) }
+        val safeSection = section.coerceIn(0, 2)
+        _uiState.update { it.copy(activeSection = safeSection) }
+        viewModelScope.launch {
+            prefs.saveActiveSection(safeSection)
+        }
     }
 
     fun uploadImageFromGallery(
@@ -157,9 +173,9 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun onAccessTokenReceived(token: String) {
-        val wasAuthenticated = _uiState.value.isAuthenticated
+        val wasLoaded = _uiState.value.isAuthenticated && _uiState.value.blogs.isNotEmpty()
         RetrofitClient.setAccessToken(token)
-        if (wasAuthenticated) {
+        if (wasLoaded) {
             // Mid-session silent refresh: pertahankan layar editor & data aktif tanpa membongkar NavHost.
             _uiState.update {
                 it.copy(
@@ -1169,11 +1185,10 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 isLoading = false,
                 isLoadingMore = false,
-                isCheckingSession = !currentlyAuthenticated,
+                isCheckingSession = false,
                 needsSilentAuth = true,
                 isAuthenticated = currentlyAuthenticated,
-                errorMessage = null,
-                infoMessage = if (currentlyAuthenticated) "Memperbarui sesi Google…" else null
+                errorMessage = null
             )
         }
     }

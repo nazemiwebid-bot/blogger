@@ -79,8 +79,8 @@ fun HtmlEditorScreen(
     val editor = uiState.editor
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(uiState.errorMessage) {
-        val msg = uiState.errorMessage
+    LaunchedEffect(uiState.errorMessage, uiState.infoMessage) {
+        val msg = uiState.errorMessage ?: uiState.infoMessage
         if (!msg.isNullOrBlank()) {
             snackbarHostState.showSnackbar(msg)
             viewModel.clearMessages()
@@ -99,6 +99,7 @@ fun HtmlEditorScreen(
     var showImageDialog by remember { mutableStateOf(false) }
     var imageUrlInput by remember { mutableStateOf("") }
     var imageAltInput by remember { mutableStateOf("") }
+    var imageUploadError by remember { mutableStateOf<String?>(null) }
     var showLinkDialog by remember { mutableStateOf(false) }
     var linkUrlInput by remember { mutableStateOf("") }
     var linkTextInput by remember { mutableStateOf("") }
@@ -107,12 +108,16 @@ fun HtmlEditorScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
+            imageUploadError = null
             viewModel.uploadImageFromGallery(
                 uri = uri,
                 onUploaded = { uploadedUrl ->
+                    imageUploadError = null
                     imageUrlInput = uploadedUrl
                 },
-                onError = { /* Error tampil lewat Snackbar */ }
+                onError = { msg ->
+                    imageUploadError = msg
+                }
             )
         }
     }
@@ -398,9 +403,16 @@ fun HtmlEditorScreen(
             imageUrl = imageUrlInput,
             imageAlt = imageAltInput,
             isUploading = editor.isUploadingImage,
-            onUrlChange = { imageUrlInput = it },
+            errorMessage = imageUploadError,
+            onUrlChange = {
+                imageUploadError = null
+                imageUrlInput = it
+            },
             onAltChange = { imageAltInput = it },
-            onPickFromGallery = { imagePickerLauncher.launch("image/*") },
+            onPickFromGallery = {
+                imageUploadError = null
+                imagePickerLauncher.launch("image/*")
+            },
             onConfirm = {
                 val safeUrl = HtmlFormatter.sanitizeUrl(imageUrlInput)
                 if (safeUrl != null) {
@@ -412,9 +424,13 @@ fun HtmlEditorScreen(
                 }
                 imageUrlInput = ""
                 imageAltInput = ""
+                imageUploadError = null
                 showImageDialog = false
             },
-            onDismiss = { showImageDialog = false }
+            onDismiss = {
+                imageUploadError = null
+                showImageDialog = false
+            }
         )
     }
 

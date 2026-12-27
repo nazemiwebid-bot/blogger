@@ -20,13 +20,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.OpenInBrowser
-import androidx.compose.material.icons.filled.Publish
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Unpublished
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -53,6 +47,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ultra.blogger.data.model.Post
+import com.ultra.blogger.ui.components.ItemActionsMenu
 import com.ultra.blogger.ui.components.StatusBadge
 import com.ultra.blogger.ui.viewmodel.BlogStats
 import com.ultra.blogger.util.HtmlFormatter
@@ -264,6 +259,16 @@ fun PostsScreen(
                                 label = statusLabel,
                                 isDraft = post.status == "DRAFT" || post.status == "SCHEDULED"
                             )
+                            ItemActionsMenu(
+                                hasUrl = !post.url.isNullOrBlank(),
+                                isDraft = post.status == "DRAFT",
+                                onOpenExternal = { onOpenPostExternal(post) },
+                                onShare = { onSharePost(post) },
+                                onEdit = { onEditPost(post) },
+                                onPublish = { onPublishPost(post) },
+                                onRevert = { onRevertPost(post) },
+                                onDelete = { pendingDelete = post }
+                            )
                         }
 
                         if (snippet.isNotBlank()) {
@@ -293,49 +298,7 @@ fun PostsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        Spacer(modifier = Modifier.height(6.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (!post.url.isNullOrBlank()) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton(onClick = { onOpenPostExternal(post) }) {
-                                        Icon(
-                                            Icons.Default.OpenInBrowser,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Lihat")
-                                    }
-                                    IconButton(onClick = { onSharePost(post) }) {
-                                        Icon(Icons.Default.Share, contentDescription = "Bagikan")
-                                    }
-                                }
-                            } else {
-                                Spacer(modifier = Modifier.width(1.dp))
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { onEditPost(post) }) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Edit")
-                                }
-                                if (post.status == "DRAFT") {
-                                    IconButton(onClick = { onPublishPost(post) }) {
-                                        Icon(Icons.Default.Publish, contentDescription = "Publikasikan")
-                                    }
-                                } else {
-                                    IconButton(onClick = { onRevertPost(post) }) {
-                                        Icon(Icons.Default.Unpublished, contentDescription = "Jadikan Draf")
-                                    }
-                                }
-                                IconButton(onClick = { pendingDelete = post }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Hapus")
-                                }
-                            }
-                        }
+
                     }
                 }
             }

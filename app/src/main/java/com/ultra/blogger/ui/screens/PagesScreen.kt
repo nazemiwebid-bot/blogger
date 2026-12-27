@@ -13,20 +13,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.OpenInBrowser
-import androidx.compose.material.icons.filled.Publish
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Unpublished
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -42,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ultra.blogger.data.model.Page
+import com.ultra.blogger.ui.components.ItemActionsMenu
 import com.ultra.blogger.ui.components.StatusBadge
 import com.ultra.blogger.util.HtmlFormatter
 import com.ultra.blogger.util.PostStatsHelper
@@ -112,6 +103,16 @@ fun PagesScreen(
                             label = if (isDraft) "Draf" else "Terbit",
                             isDraft = isDraft
                         )
+                        ItemActionsMenu(
+                            hasUrl = !page.url.isNullOrBlank(),
+                            isDraft = isDraft,
+                            onOpenExternal = { onOpenPageExternal(page) },
+                            onShare = { onSharePage(page) },
+                            onEdit = { onEditPage(page) },
+                            onPublish = { onPublishPage(page) },
+                            onRevert = { onRevertPage(page) },
+                            onDelete = { pendingDelete = page }
+                        )
                     }
                     if (snippet.isNotBlank()) {
                         Spacer(modifier = Modifier.height(4.dp))
@@ -129,49 +130,7 @@ fun PagesScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (!page.url.isNullOrBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { onOpenPageExternal(page) }) {
-                                    Icon(
-                                        Icons.Default.OpenInBrowser,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Lihat")
-                                }
-                                IconButton(onClick = { onSharePage(page) }) {
-                                    Icon(Icons.Default.Share, contentDescription = "Bagikan")
-                                }
-                            }
-                        } else {
-                            Spacer(modifier = Modifier.width(1.dp))
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { onEditPage(page) }) {
-                                Icon(Icons.Default.Edit, contentDescription = "Edit Halaman")
-                            }
-                            if (isDraft) {
-                                IconButton(onClick = { onPublishPage(page) }) {
-                                    Icon(Icons.Default.Publish, contentDescription = "Publikasikan")
-                                }
-                            } else {
-                                IconButton(onClick = { onRevertPage(page) }) {
-                                    Icon(Icons.Default.Unpublished, contentDescription = "Jadikan Draf")
-                                }
-                            }
-                            IconButton(onClick = { pendingDelete = page }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Hapus")
-                            }
-                        }
-                    }
+
                 }
             }
         }
