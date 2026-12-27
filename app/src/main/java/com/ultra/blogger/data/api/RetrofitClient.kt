@@ -1,4 +1,4 @@
-package com.ultrablogger.data.api
+package com.ultra.blogger.data.api
 
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient

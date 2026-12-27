@@ -1,4 +1,4 @@
-package com.ultrablogger.ui.screens
+package com.ultra.blogger.ui.screens
 
 import android.text.Html
 import androidx.compose.foundation.clickable
@@ -35,8 +35,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.ultrablogger.data.model.Page
-import com.ultrablogger.util.PostStatsHelper
+import com.ultra.blogger.data.model.Page
+import com.ultra.blogger.util.PostStatsHelper
 
 @Composable
 fun PagesScreen(

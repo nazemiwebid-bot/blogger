@@ -1,4 +1,4 @@
-package com.ultrablogger.util
+package com.ultra.blogger.util
 
 import android.text.Html
 import java.text.NumberFormat

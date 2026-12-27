@@ -1,15 +1,15 @@
-package com.ultrablogger.ui.viewmodel
+package com.ultra.blogger.ui.viewmodel
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.ultrablogger.data.api.RetrofitClient
-import com.ultrablogger.data.local.AppPreferences
-import com.ultrablogger.data.model.Blog
-import com.ultrablogger.data.model.Comment
-import com.ultrablogger.data.model.Page
-import com.ultrablogger.data.model.Post
-import com.ultrablogger.data.repository.BloggerRepository
+import com.ultra.blogger.data.api.RetrofitClient
+import com.ultra.blogger.data.local.AppPreferences
+import com.ultra.blogger.data.model.Blog
+import com.ultra.blogger.data.model.Comment
+import com.ultra.blogger.data.model.Page
+import com.ultra.blogger.data.model.Post
+import com.ultra.blogger.data.repository.BloggerRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow

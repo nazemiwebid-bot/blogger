@@ -28,7 +28,7 @@ Aplikasi Android lengkap untuk mengelola **Blogger.com** menggunakan **Blogger A
    - Atur **OAuth Consent Screen** (tambahkan scope `https://www.googleapis.com/auth/blogger` dan tambahkan email Anda sebagai *Test User*).
    - Dapatkan **SHA-1** debug keystore dari Android Studio (*Gradle → Tasks → android → signingReport*).
    - Buat **OAuth 2.0 Client ID** bertipe **Android** dengan:
-     - Package name: `com.ultrablogger`
+     - Package name: `com.ultra.blogger`
      - SHA-1: hasil `signingReport` Anda.
 5. Jalankan aplikasi di Emulator atau HP Android (Run ▶).
 

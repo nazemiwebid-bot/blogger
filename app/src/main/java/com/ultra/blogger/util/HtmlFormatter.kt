@@ -1,4 +1,4 @@
-package com.ultrablogger.util
+package com.ultra.blogger.util
 
 object HtmlFormatter {
     private val voidTags = setOf(

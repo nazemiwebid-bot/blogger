@@ -1,4 +1,4 @@
-package com.ultrablogger.data.local
+package com.ultra.blogger.data.local
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit

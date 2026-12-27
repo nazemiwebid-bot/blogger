@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.ultrablogger"
+    namespace = "com.ultra.blogger"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.ultrablogger"
+        applicationId = "com.ultra.blogger"
         minSdk = 24
         targetSdk = 35
         versionCode = 2

@@ -1,4 +1,4 @@
-package com.ultrablogger.ui.screens
+package com.ultra.blogger.ui.screens
 
 import android.annotation.SuppressLint
 import android.webkit.WebView
@@ -77,15 +77,15 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.ultrablogger.ui.theme.HtmlEditorAccent
-import com.ultrablogger.ui.theme.HtmlEditorBg
-import com.ultrablogger.ui.theme.HtmlEditorGutterBg
-import com.ultrablogger.ui.theme.HtmlEditorLineNum
-import com.ultrablogger.ui.theme.HtmlEditorText
-import com.ultrablogger.ui.theme.HtmlEditorToolbarBg
-import com.ultrablogger.ui.viewmodel.BloggerViewModel
-import com.ultrablogger.util.HtmlFormatter
-import com.ultrablogger.util.PostStatsHelper
+import com.ultra.blogger.ui.theme.HtmlEditorAccent
+import com.ultra.blogger.ui.theme.HtmlEditorBg
+import com.ultra.blogger.ui.theme.HtmlEditorGutterBg
+import com.ultra.blogger.ui.theme.HtmlEditorLineNum
+import com.ultra.blogger.ui.theme.HtmlEditorText
+import com.ultra.blogger.ui.theme.HtmlEditorToolbarBg
+import com.ultra.blogger.ui.viewmodel.BloggerViewModel
+import com.ultra.blogger.util.HtmlFormatter
+import com.ultra.blogger.util.PostStatsHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")

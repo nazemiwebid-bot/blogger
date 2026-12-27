@@ -1,4 +1,4 @@
-package com.ultrablogger.ui.theme
+package com.ultra.blogger.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme

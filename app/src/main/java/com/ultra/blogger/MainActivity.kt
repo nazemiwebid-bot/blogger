@@ -1,4 +1,4 @@
-package com.ultrablogger
+package com.ultra.blogger
 
 import android.app.Activity
 import android.os.Bundle
@@ -21,12 +21,12 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.ultrablogger.auth.BloggerAuthManager
-import com.ultrablogger.ui.screens.EditorScreen
-import com.ultrablogger.ui.screens.LoginScreen
-import com.ultrablogger.ui.screens.MainDashboardScreen
-import com.ultrablogger.ui.theme.BloggerStudioTheme
-import com.ultrablogger.ui.viewmodel.BloggerViewModel
+import com.ultra.blogger.auth.BloggerAuthManager
+import com.ultra.blogger.ui.screens.EditorScreen
+import com.ultra.blogger.ui.screens.LoginScreen
+import com.ultra.blogger.ui.screens.MainDashboardScreen
+import com.ultra.blogger.ui.theme.BloggerStudioTheme
+import com.ultra.blogger.ui.viewmodel.BloggerViewModel
 
 class MainActivity : ComponentActivity() {
     private lateinit var authManager: BloggerAuthManager

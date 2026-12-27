@@ -1,4 +1,4 @@
-package com.ultrablogger.ui.screens
+package com.ultra.blogger.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -157,7 +157,7 @@ fun LoginScreen(
         ) {
             Column(modifier = Modifier.padding(12.dp)) {
                 Text(
-                    text = "Info OAuth (Paket: com.ultrablogger)",
+                    text = "Info OAuth (Paket: com.ultra.blogger)",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.Bold
                 )

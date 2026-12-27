@@ -1,3 +1,3 @@
--keep class com.ultrablogger.data.model.** { *; }
+-keep class com.ultra.blogger.data.model.** { *; }
 -keepattributes Signature
 -keepattributes *Annotation*

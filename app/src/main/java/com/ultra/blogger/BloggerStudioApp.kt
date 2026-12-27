@@ -1,4 +1,4 @@
-package com.ultrablogger
+package com.ultra.blogger
 
 import android.app.Application
 

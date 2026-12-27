@@ -1,4 +1,4 @@
-package com.ultrablogger.auth
+package com.ultra.blogger.auth
 
 import android.app.Activity
 import android.app.PendingIntent
