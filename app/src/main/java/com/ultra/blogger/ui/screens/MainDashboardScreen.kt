@@ -488,18 +488,27 @@ fun MainDashboardScreen(
     if (showAiComposer) {
         AiComposerDialog(
             settings = uiState.aiSettings,
+            selectedBlogName = uiState.selectedBlog?.name.orEmpty(),
             isProcessing = uiState.isComposingAi,
             errorMessage = uiState.aiComposeError,
+            attemptSummary = uiState.lastAiAttemptSummary,
+            warnings = uiState.lastAiWarnings,
+            lastAiPrompt = uiState.lastAiPrompt,
+            lastAiSourceText = uiState.lastAiSourceText,
+            lastRawHtmlDebug = uiState.lastRawHtmlDebug,
+            lastRawHtmlFilename = uiState.lastRawHtmlFilename,
             onClearError = viewModel::clearAiComposeError,
             onOpenSettings = {
                 showAiComposer = false
                 showAiSettings = true
             },
-            onCompose = { urls, text, styleSlug ->
+            onCompose = { urls, text, styleSlug, enableImages, reasoningEnabled ->
                 viewModel.composeArticleWithAi(
                     sourceUrls = urls,
                     rawText = text,
                     styleSlug = styleSlug,
+                    enableImages = enableImages,
+                    reasoningEnabled = reasoningEnabled,
                     onDraftReady = {
                         showAiComposer = false
                         onOpenPreparedPostEditor()
@@ -519,6 +528,13 @@ fun MainDashboardScreen(
     if (showAiSettings) {
         AiSettingsDialog(
             currentSettings = uiState.aiSettings,
+            availableModels = uiState.availableAiModels,
+            isLoadingModels = uiState.isLoadingAiModels,
+            modelStatus = uiState.aiModelStatus,
+            onRefreshModels = viewModel::refreshAiModels,
+            onClearModelStatus = viewModel::clearAiModelStatus,
+            onSaveCustomStyle = viewModel::saveCustomAiStyle,
+            onDeleteCustomStyle = viewModel::deleteCustomAiStyle,
             onSave = { settings ->
                 viewModel.saveAiSettings(settings)
                 showAiSettings = false

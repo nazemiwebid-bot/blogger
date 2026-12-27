@@ -14,7 +14,11 @@ import com.ultra.blogger.data.model.Page
 import com.ultra.blogger.data.model.Post
 import com.ultra.blogger.data.repository.BloggerRepository
 import com.ultra.blogger.util.AiComposerClient
+import com.ultra.blogger.util.AiModelOption
+import com.ultra.blogger.util.AiNewsStyles
+import com.ultra.blogger.util.AiWritingStyle
 import com.ultra.blogger.util.ArticleScraper
+import com.ultra.blogger.util.ScrapeOptions
 import com.ultra.blogger.util.ErrorMapper
 import com.ultra.blogger.util.HtmlFormatter
 import com.ultra.blogger.util.ImageUploadHelper
@@ -92,7 +96,16 @@ data class BloggerUiState(
     val pendingLocalDraft: LocalDraft? = null,
     val aiSettings: AiComposerSettings = AiComposerSettings(),
     val isComposingAi: Boolean = false,
-    val aiComposeError: String? = null
+    val aiComposeError: String? = null,
+    val availableAiModels: List<AiModelOption> = emptyList(),
+    val isLoadingAiModels: Boolean = false,
+    val aiModelStatus: String? = null,
+    val lastAiAttemptSummary: List<String> = emptyList(),
+    val lastAiWarnings: List<String> = emptyList(),
+    val lastAiPrompt: String? = null,
+    val lastAiSourceText: String? = null,
+    val lastRawHtmlDebug: String? = null,
+    val lastRawHtmlFilename: String? = null
 )
 
 class BloggerViewModel(application: Application) : AndroidViewModel(application) {
@@ -1260,10 +1273,69 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(aiComposeError = null) }
     }
 
+    fun refreshAiModels(provider: String, apiKey: String) {
+        if (_uiState.value.isLoadingAiModels) return
+        _uiState.update { it.copy(isLoadingAiModels = true, aiModelStatus = null) }
+        viewModelScope.launch {
+            AiComposerClient.fetchAvailableModels(provider, apiKey)
+                .onSuccess { models ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingAiModels = false,
+                            availableAiModels = models,
+                            aiModelStatus = "${models.size} model dimuat."
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingAiModels = false,
+                            aiModelStatus = ErrorMapper.toUserMessage(err, "Gagal memuat daftar model.")
+                        )
+                    }
+                }
+        }
+    }
+
+    fun clearAiModelStatus() {
+        _uiState.update { it.copy(aiModelStatus = null, availableAiModels = emptyList()) }
+    }
+
+    fun saveCustomAiStyle(existingSlug: String?, label: String, description: String, role: String, rules: String) {
+        val current = _uiState.value.aiSettings
+        val existingList = AiNewsStyles.parseCustomStyles(current.customStylesJson).toMutableList()
+        val slug = existingSlug?.takeIf { it.isNotBlank() }
+            ?: ("custom_" + System.currentTimeMillis())
+        val updatedStyle = AiWritingStyle(
+            slug = slug,
+            label = label.trim(),
+            description = description.trim().ifBlank { "Gaya tulis kustom." },
+            prompt = AiNewsStyles.buildCustomPrompt(role, rules),
+            isCustom = true,
+            role = role.trim(),
+            rules = rules.trim()
+        )
+        val idx = existingList.indexOfFirst { it.slug == slug }
+        if (idx >= 0) existingList[idx] = updatedStyle else existingList.add(updatedStyle)
+        val newJson = AiNewsStyles.serializeCustomStyles(existingList)
+        saveAiSettings(current.copy(customStylesJson = newJson))
+    }
+
+    fun deleteCustomAiStyle(slug: String) {
+        val current = _uiState.value.aiSettings
+        val filtered = AiNewsStyles.parseCustomStyles(current.customStylesJson).filterNot { it.slug == slug }
+        val newJson = AiNewsStyles.serializeCustomStyles(filtered)
+        val newDefault = if (current.styleSlug == slug) "journalistic" else current.styleSlug
+        saveAiSettings(current.copy(customStylesJson = newJson, styleSlug = newDefault))
+    }
+
     fun composeArticleWithAi(
         sourceUrls: List<String>,
         rawText: String,
         styleSlug: String,
+        enableImages: Boolean = false,
+        reasoningEnabled: Boolean = _uiState.value.aiSettings.reasoningEnabled,
         onDraftReady: () -> Unit
     ) {
         if (_uiState.value.isComposingAi) return
@@ -1278,15 +1350,45 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             return
         }
 
-        _uiState.update { it.copy(isComposingAi = true, aiComposeError = null) }
+        _uiState.update {
+            it.copy(
+                isComposingAi = true,
+                aiComposeError = null,
+                lastAiAttemptSummary = emptyList(),
+                lastAiWarnings = emptyList()
+            )
+        }
         viewModelScope.launch {
-            val cleanedUrls = sourceUrls.map { it.trim() }.filter { it.isNotEmpty() }
+            val cleanedUrls = sourceUrls.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3)
             val sourceText: String
             val sourceCount: Int
+            var mainImageUrl = ""
+            var mainImageCredit = ""
+            var mainImageSourceUrl = ""
+            val contentImages = mutableListOf<com.ultra.blogger.util.ScrapedImageRef>()
+            val attemptSummary = mutableListOf<String>()
+            val warnings = mutableListOf<String>()
+            val succeededUrls = mutableListOf<String>()
+            var lastRawHtml: String? = null
+            var lastRawFilename: String? = null
 
             if (cleanedUrls.isNotEmpty()) {
-                val scrapeRes = ArticleScraper.fetchArticles(cleanedUrls)
-                val articles = scrapeRes.getOrElse { err ->
+                val scrapeOpts = ScrapeOptions(
+                    extractImages = enableImages,
+                    googleTranslateEnabled = settings.googleTranslateEnabled,
+                    localCookieEnabled = settings.localCookieEnabled,
+                    localCookie = settings.localCookie,
+                    scraperApiEnabled = settings.scraperApiEnabled,
+                    scraperApiKey = settings.scraperApiKey,
+                    scraperApiRenderJs = settings.scraperApiRenderJs,
+                    sourceQsEnabled = settings.sourceQsEnabled,
+                    sourceQs = settings.sourceQs,
+                    sourceQsExclude = settings.sourceQsExclude,
+                    sourceQsLocalEnabled = settings.sourceQsLocalEnabled,
+                    sourceQsLocalRules = settings.sourceQsLocalRules
+                )
+                val scrapeRes = ArticleScraper.fetchArticles(cleanedUrls, scrapeOpts)
+                val batch = scrapeRes.getOrElse { err ->
                     _uiState.update {
                         it.copy(
                             isComposingAi = false,
@@ -1295,7 +1397,35 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     }
                     return@launch
                 }
+                val articles = batch.articles
+                warnings.addAll(batch.warnings)
                 sourceCount = articles.size
+                articles.forEachIndexed { idx, a ->
+                    succeededUrls.add(a.url)
+                    val htmlEntry = a.attemptLog.lastOrNull { !it.rawHtml.isNullOrBlank() }
+                    if (htmlEntry != null) {
+                        lastRawHtml = htmlEntry.rawHtml
+                        val safeDomain = ArticleScraper.domainOf(a.url).replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "source" }
+                        lastRawFilename = "raw_${safeDomain}_${htmlEntry.method}.html"
+                    }
+                    val logDetail = a.attemptLog.joinToString(" -> ") { log ->
+                        val status = when {
+                            !log.downloadOk -> "gagal download (${log.downloadMessage})"
+                            log.parseOk == false -> "gagal urai (${log.parseMessage})"
+                            else -> "sukses"
+                        }
+                        "${AiComposerClient.viaLabel(log.method)}: $status"
+                    }
+                    attemptSummary.add("Sumber ${idx + 1} (${ArticleScraper.domainOf(a.url)}): $logDetail")
+                    if (enableImages && mainImageUrl.isBlank() && a.mainImageUrl.isNotBlank()) {
+                        mainImageUrl = a.mainImageUrl
+                        mainImageCredit = a.mainImageCredit
+                        mainImageSourceUrl = a.url
+                    }
+                    if (enableImages) {
+                        contentImages.addAll(a.contentImages)
+                    }
+                }
                 sourceText = articles.mapIndexed { idx, a ->
                     val header = if (articles.size > 1) "=== SOURCE ${idx + 1} ===\n" else ""
                     val titleLine = if (a.title.isNotBlank()) "TITLE: ${a.title}\n\n" else ""
@@ -1313,26 +1443,60 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
 
-            val updatedSettings = settings.copy(styleSlug = styleSlug)
+            val updatedSettings = settings.copy(
+                styleSlug = styleSlug,
+                reasoningEnabled = reasoningEnabled
+            )
             _uiState.update { it.copy(aiSettings = updatedSettings) }
             prefs.saveAiComposerSettings(updatedSettings)
+
+            val resolvedSiteName = updatedSettings.siteName.ifBlank {
+                _uiState.value.selectedBlog?.name.orEmpty()
+            }
             val result = AiComposerClient.rewriteArticle(
                 provider = updatedSettings.provider,
                 apiKey = apiKey,
-                model = updatedSettings.model,
+                model = updatedSettings.activeModel(),
                 styleSlug = styleSlug,
                 outputLanguage = updatedSettings.outputLanguage,
                 articleText = sourceText,
-                sourceCount = sourceCount
+                sourceCount = sourceCount,
+                reasoningEnabled = reasoningEnabled,
+                siteInfoEnabled = updatedSettings.siteInfoEnabled,
+                siteName = resolvedSiteName,
+                customStylesJson = updatedSettings.customStylesJson,
+                mainImageUrl = mainImageUrl,
+                mainImageCredit = mainImageCredit,
+                mainImageSourceUrl = mainImageSourceUrl,
+                contentImages = contentImages
+                    .distinctBy { ArticleScraper.normalizeImageDedupKey(it.src) }
+                    .filterNot {
+                        mainImageUrl.isNotBlank() &&
+                            ArticleScraper.normalizeImageDedupKey(it.src) == ArticleScraper.normalizeImageDedupKey(mainImageUrl)
+                    }
+                    .take(12),
+                sourceUrls = succeededUrls,
+                showSourceLinks = updatedSettings.showSourceLinks,
+                attemptSummary = attemptSummary,
+                warnings = warnings
             )
             result.onSuccess { composed ->
                 val newSessionId = nextSessionId()
                 prefs.saveActiveSection(0)
+                val imgNote = if (enableImages && (mainImageUrl.isNotBlank() || contentImages.isNotEmpty())) {
+                    " (gambar disisipkan)"
+                } else ""
                 _uiState.update {
                     it.copy(
                         aiSettings = updatedSettings,
                         isComposingAi = false,
                         aiComposeError = null,
+                        lastAiAttemptSummary = composed.attemptSummary,
+                        lastAiWarnings = composed.warnings,
+                        lastAiPrompt = if (updatedSettings.showAiPrompt) composed.usedPrompt else null,
+                        lastAiSourceText = composed.sourceCopyText,
+                        lastRawHtmlDebug = lastRawHtml,
+                        lastRawHtmlFilename = lastRawFilename,
                         activeSection = 0,
                         pendingLocalDraft = null,
                         editor = EditorState(
@@ -1344,7 +1508,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                             editorMode = EditorMode.HTML,
                             isDraft = true
                         ),
-                        infoMessage = "Draf AI siap ditinjau sebelum diterbitkan."
+                        infoMessage = "Draf AI siap ditinjau$imgNote."
                     )
                 }
                 onDraftReady()
@@ -1353,6 +1517,10 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         aiSettings = updatedSettings,
                         isComposingAi = false,
+                        lastAiAttemptSummary = attemptSummary,
+                        lastAiWarnings = warnings,
+                        lastRawHtmlDebug = lastRawHtml,
+                        lastRawHtmlFilename = lastRawFilename,
                         aiComposeError = ErrorMapper.toUserMessage(err, "Gagal membuat artikel dengan AI.")
                     )
                 }

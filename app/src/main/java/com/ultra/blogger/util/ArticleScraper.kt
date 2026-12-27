@@ -5,29 +5,75 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
+import java.net.URI
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
+
+data class ScrapeOptions(
+    val extractImages: Boolean = false,
+    val googleTranslateEnabled: Boolean = false,
+    val localCookieEnabled: Boolean = false,
+    val localCookie: String = "",
+    val scraperApiEnabled: Boolean = false,
+    val scraperApiKey: String = "",
+    val scraperApiRenderJs: Boolean = false,
+    val sourceQsEnabled: Boolean = false,
+    val sourceQs: String = "",
+    val sourceQsExclude: String = "",
+    val sourceQsLocalEnabled: Boolean = false,
+    val sourceQsLocalRules: String = ""
+)
+
+data class ScrapeAttemptLog(
+    val method: String,
+    val downloadOk: Boolean,
+    val downloadMessage: String = "",
+    val parseOk: Boolean? = null,
+    val parseMessage: String = "",
+    val rawHtml: String? = null
+)
 
 data class ScrapedArticle(
     val url: String,
     val title: String,
-    val content: String
+    val content: String,
+    val via: String = "local",
+    val mainImageUrl: String = "",
+    val mainImageCredit: String = "",
+    val contentImages: List<ScrapedImageRef> = emptyList(),
+    val attemptLog: List<ScrapeAttemptLog> = emptyList()
+)
+
+data class ScrapeBatchResult(
+    val articles: List<ScrapedArticle>,
+    val warnings: List<String> = emptyList()
 )
 
 object ArticleScraper {
     private const val USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
-    private const val MAX_HTML_BYTES = 2 * 1024 * 1024 // 2 MB
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    private const val MAX_HTML_BYTES = 3 * 1024 * 1024 // 3 MB
     private const val MIN_PARAGRAPH_CHARS = 35
     private const val MIN_ARTICLE_CHARS = 80
+    private const val MAX_CONTENT_IMAGES = 8
 
-    private val client = OkHttpClient.Builder()
+    private val normalClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private val scraperApiClient = OkHttpClient.Builder()
+        .connectTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
     private val noiseBlockRegex = Regex(
-        """<(script|style|noscript|svg|nav|aside|form|iframe)\b[^>]*>.*?</\1>""",
+        """<(script|style|noscript|svg|nav|aside|form|iframe|select|option|button)\b[^>]*>.*?</\1>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
     private val headerFooterBlockRegex = Regex(
@@ -35,26 +81,34 @@ object ArticleScraper {
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
     private val commentRegex = Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL)
-    private val titleTagRegex = Regex(
-        """<title\b[^>]*>(.*?)</title>""",
+    private val titleTagRegex = Regex("""<title\b[^>]*>(.*?)</title>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val h1TagRegex = Regex("""<h1\b[^>]*>(.*?)</h1>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val articleTagRegex = Regex("""<article\b[^>]*>(.*?)</article>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val paragraphRegex = Regex("""<p\b[^>]*>(.*?)</p>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val metaTagRegex = Regex("""<meta\b[^>]*>""", RegexOption.IGNORE_CASE)
+    private val linkTagRegex = Regex("""<link\b[^>]*>""", RegexOption.IGNORE_CASE)
+    private val imgTagRegex = Regex("""<img\b[^>]*>""", RegexOption.IGNORE_CASE)
+    private val figureBlockRegex = Regex("""<figure\b[^>]*>(.*?)</figure>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val jsonLdScriptRegex = Regex(
+        """<script[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
-    private val h1TagRegex = Regex(
-        """<h1\b[^>]*>(.*?)</h1>""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
-    private val articleTagRegex = Regex(
-        """<article\b[^>]*>(.*?)</article>""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
-    private val paragraphRegex = Regex(
-        """<p\b[^>]*>(.*?)</p>""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
+    private val figcaptionRegex = Regex("""<figcaption\b[^>]*>(.*?)</figcaption>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val attrRegex = Regex("""([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))""")
     private val htmlTagRegex = Regex("""<[^>]+>""")
     private val whitespaceRegex = Regex("""\s+""")
+    private val numericEntityRegex = Regex("""&#(x?[0-9a-fA-F]+);""")
+    private val agencyRegex = Regex(
+        """(?:reuters|antara|afp|ap photo|associated press|getty|epa|pool|bloomberg|wireimage|istock|shutterstock|dok\.?\s|foto\s|photo\s|courtesy|via\s|handout|press|agency|media|document|arsip|istana|kementerian|instagram|facebook|x\.com|twitter)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val parenRegex = Regex("""\(([^()]{2,180})\)""")
+    private val boilerplatePhrases = setOf("scroll to continue with content")
 
-    suspend fun fetchArticles(rawUrls: List<String>): Result<List<ScrapedArticle>> = withContext(Dispatchers.IO) {
+    suspend fun fetchArticles(
+        rawUrls: List<String>,
+        options: ScrapeOptions = ScrapeOptions()
+    ): Result<ScrapeBatchResult> = withContext(Dispatchers.IO) {
         try {
             val urls = rawUrls
                 .map { it.trim() }
@@ -67,27 +121,30 @@ object ArticleScraper {
             }
 
             val results = mutableListOf<ScrapedArticle>()
-            val errors = mutableListOf<String>()
+            val warnings = mutableListOf<String>()
 
-            for (raw in urls) {
-                val safeUrl = HtmlFormatter.sanitizeUrl(raw)
-                if (safeUrl == null) {
-                    errors.add("URL tidak valid: $raw (gunakan https:// atau http://)")
+            for ((idx, raw) in urls.withIndex()) {
+                val safeBaseUrl = HtmlFormatter.sanitizeUrl(raw)
+                if (safeBaseUrl == null || !(safeBaseUrl.startsWith("http://", true) || safeBaseUrl.startsWith("https://", true))) {
+                    warnings.add("Sumber ${idx + 1}: URL tidak valid ($raw).")
                     continue
                 }
-                val single = fetchSingleArticle(safeUrl)
+                val targetUrl = applyQueryStringRules(safeBaseUrl, options)
+                val single = extractArticleWithFallback(targetUrl, safeBaseUrl, options)
                 single.onSuccess { results.add(it) }
-                    .onFailure { err -> errors.add("${safeUrl}: ${err.message ?: "gagal diambil"}") }
+                    .onFailure { err ->
+                        warnings.add("Sumber ${idx + 1} (${domainOf(safeBaseUrl)}): ${err.message ?: "gagal diambil"}")
+                    }
             }
 
             if (results.isEmpty()) {
                 Result.failure(
                     IllegalStateException(
-                        errors.joinToString("\n").ifBlank { "Gagal mengambil isi artikel dari URL sumber." }
+                        warnings.joinToString("\n").ifBlank { "Gagal mengambil isi artikel dari URL sumber." }
                     )
                 )
             } else {
-                Result.success(results)
+                Result.success(ScrapeBatchResult(articles = results, warnings = warnings))
             }
         } catch (e: CancellationException) {
             throw e
@@ -96,26 +153,122 @@ object ArticleScraper {
         }
     }
 
-    private fun fetchSingleArticle(url: String): Result<ScrapedArticle> {
-        return try {
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", USER_AGENT)
-                .header("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
-                .header("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7")
-                .get()
-                .build()
+    private fun extractArticleWithFallback(
+        fetchUrl: String,
+        originalUrl: String,
+        options: ScrapeOptions
+    ): Result<ScrapedArticle> {
+        val attempts = mutableListOf<ScrapeAttemptLog>()
+        var lastError: Throwable? = null
 
+        val methods = mutableListOf<Pair<String, () -> Result<String>>>()
+        methods.add("local" to { fetchLocal(fetchUrl, options) })
+        if (options.googleTranslateEnabled) {
+            methods.add("google_translate" to { fetchViaGoogleTranslate(fetchUrl) })
+        }
+        if (options.scraperApiEnabled && options.scraperApiKey.isNotBlank()) {
+            val viaLabel = if (options.scraperApiRenderJs) "scraperapi_render" else "scraperapi"
+            methods.add(viaLabel to { fetchViaScraperApi(fetchUrl, options.scraperApiKey.trim(), options.scraperApiRenderJs) })
+        }
+
+        for ((methodName, fetcher) in methods) {
+            val htmlResult = fetcher()
+            if (htmlResult.isFailure) {
+                val msg = htmlResult.exceptionOrNull()?.message ?: "Download gagal"
+                attempts.add(ScrapeAttemptLog(method = methodName, downloadOk = false, downloadMessage = msg))
+                lastError = htmlResult.exceptionOrNull()
+                continue
+            }
+
+            val html = htmlResult.getOrNull().orEmpty()
+            if (html.isBlank()) {
+                val msg = "Respons HTML kosong."
+                attempts.add(ScrapeAttemptLog(method = methodName, downloadOk = false, downloadMessage = msg))
+                lastError = IllegalStateException(msg)
+                continue
+            }
+
+            val extracted = extractFromHtml(originalUrl, html, options.extractImages)
+            if (extracted.content.length < MIN_ARTICLE_CHARS) {
+                val msg = "Isi terlalu pendek (${extracted.content.length} kar) atau halaman membutuhkan JavaScript."
+                attempts.add(
+                    ScrapeAttemptLog(
+                        method = methodName,
+                        downloadOk = true,
+                        parseOk = false,
+                        parseMessage = msg,
+                        rawHtml = html
+                    )
+                )
+                lastError = IllegalStateException(msg)
+                continue
+            }
+
+            attempts.add(ScrapeAttemptLog(method = methodName, downloadOk = true, parseOk = true, rawHtml = html))
+            return Result.success(extracted.copy(via = methodName, attemptLog = attempts))
+        }
+
+        return Result.failure(
+            lastError ?: IllegalStateException("Semua metode scraping gagal.")
+        )
+    }
+
+    private fun fetchLocal(url: String, options: ScrapeOptions): Result<String> {
+        val builder = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7")
+        if (options.localCookieEnabled && options.localCookie.isNotBlank()) {
+            val normalizedCookie = normalizeCookieString(options.localCookie)
+            if (normalizedCookie.isNotEmpty()) {
+                builder.header("Cookie", normalizedCookie)
+            }
+        }
+        return executeHtmlRequest(normalClient, builder.get().build(), "Lokal")
+    }
+
+    private fun fetchViaGoogleTranslate(url: String): Result<String> {
+        val encoded = URLEncoder.encode(url, "UTF-8")
+        val proxyUrl = "https://translate.google.com/translate?sl=auto&tl=en&u=$encoded"
+        val request = Request.Builder()
+            .url(proxyUrl)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+            .get()
+            .build()
+        return executeHtmlRequest(normalClient, request, "Google Translate Proxy")
+    }
+
+    private fun fetchViaScraperApi(url: String, apiKey: String, renderJs: Boolean): Result<String> {
+        val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
+        val encodedUrl = URLEncoder.encode(url, "UTF-8")
+        val renderPart = if (renderJs) "&render=true" else ""
+        val endpoint = "https://api.scraperapi.com/?api_key=$encodedKey&url=$encodedUrl$renderPart"
+        val request = Request.Builder()
+            .url(endpoint)
+            .header("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8")
+            .get()
+            .build()
+        return executeHtmlRequest(scraperApiClient, request, "ScraperAPI")
+    }
+
+    private fun executeHtmlRequest(client: OkHttpClient, request: Request, label: String): Result<String> {
+        return try {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    return Result.failure(
-                        IllegalStateException("Situs menolak permintaan (HTTP ${response.code}).")
-                    )
+                    val snippet = if (label == "ScraperAPI") {
+                        response.body?.string()?.take(180)?.replace(htmlTagRegex, " ")?.trim().orEmpty()
+                    } else ""
+                    val detail = if (snippet.isNotBlank()) " ($snippet)" else ""
+                    return Result.failure(IllegalStateException("$label HTTP ${response.code}$detail."))
                 }
-                val bodyBytes = response.body?.byteStream()?.use { stream ->
+                val body = response.body ?: return Result.failure(IllegalStateException("Respons $label kosong."))
+                val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+                val bytes = body.byteStream().use { stream ->
                     val buffer = ByteArray(16 * 1024)
                     var total = 0
-                    val out = java.io.ByteArrayOutputStream()
+                    val out = ByteArrayOutputStream()
                     while (total < MAX_HTML_BYTES) {
                         val read = stream.read(buffer, 0, minOf(buffer.size, MAX_HTML_BYTES - total))
                         if (read == -1) break
@@ -123,18 +276,8 @@ object ArticleScraper {
                         total += read
                     }
                     out.toByteArray()
-                } ?: return Result.failure(IllegalStateException("Respons halaman kosong."))
-
-                val charset = response.body?.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
-                val html = bodyBytes.toString(charset)
-                val extracted = extractFromHtml(url, html)
-                if (extracted.content.length < MIN_ARTICLE_CHARS) {
-                    Result.failure(
-                        IllegalStateException("Isi artikel terlalu pendek atau situs membutuhkan JavaScript. Gunakan mode Tempel Teks.")
-                    )
-                } else {
-                    Result.success(extracted)
                 }
+                Result.success(bytes.toString(charset))
             }
         } catch (e: CancellationException) {
             throw e
@@ -143,16 +286,86 @@ object ArticleScraper {
         }
     }
 
-    private fun extractFromHtml(url: String, rawHtml: String): ScrapedArticle {
+    private fun normalizeCookieString(rawCookie: String): String {
+        val cleaned = rawCookie.trim()
+            .replace(Regex("""\s*[\r\n]+\s*"""), "; ")
+            .replace(Regex(""";\s*;"""), ";")
+            .trim(';', ' ', '\t', '\r', '\n')
+        return cleaned
+    }
+
+    internal fun applyQueryStringRules(url: String, options: ScrapeOptions): String {
+        val host = domainOf(url).lowercase()
+        if (host.isBlank()) return url
+
+        // 1. Cek aturan lokal per-domain terlebih dahulu
+        if (options.sourceQsLocalEnabled && options.sourceQsLocalRules.isNotBlank()) {
+            options.sourceQsLocalRules.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
+                .forEach { line ->
+                    val parts = line.split(Regex("""\s+"""), limit = 2)
+                    if (parts.size == 2) {
+                        val ruleDomain = parts[0].trim().lowercase().removePrefix("www.")
+                        val ruleQs = parts[1].trim().removePrefix("?").removePrefix("&")
+                        if (ruleDomain.isNotEmpty() && ruleQs.isNotEmpty() && matchesDomain(host, ruleDomain)) {
+                            return appendQueryString(url, ruleQs)
+                        }
+                    }
+                }
+        }
+
+        // 2. Cek global query string (kecuali domain ada di daftar exclude)
+        if (options.sourceQsEnabled && options.sourceQs.isNotBlank()) {
+            val excluded = options.sourceQsExclude.lineSequence()
+                .map { it.trim().lowercase().removePrefix("www.") }
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
+                .any { matchesDomain(host, it) }
+            if (!excluded) {
+                val qs = options.sourceQs.trim().removePrefix("?").removePrefix("&")
+                if (qs.isNotEmpty()) {
+                    return appendQueryString(url, qs)
+                }
+            }
+        }
+        return url
+    }
+
+    private fun appendQueryString(url: String, qs: String): String {
+        val hashIdx = url.indexOf('#')
+        val base = if (hashIdx >= 0) url.substring(0, hashIdx) else url
+        val fragment = if (hashIdx >= 0) url.substring(hashIdx) else ""
+        val sep = if (base.contains('?')) "&" else "?"
+        return base + sep + qs + fragment
+    }
+
+    private fun matchesDomain(host: String, ruleDomain: String): Boolean {
+        val h = host.removePrefix("www.")
+        val r = ruleDomain.removePrefix("www.")
+        return h == r || h.endsWith(".$r")
+    }
+
+    fun domainOf(url: String): String {
+        return try {
+            URI(url).host.orEmpty().removePrefix("www.")
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun extractFromHtml(url: String, rawHtml: String, extractImages: Boolean): ScrapedArticle {
         val noComments = commentRegex.replace(rawHtml, " ")
         val title = h1TagRegex.find(noComments)?.groupValues?.get(1)?.let(::stripTagsClean)
             ?.takeIf { it.isNotBlank() }
             ?: titleTagRegex.find(noComments)?.groupValues?.get(1)?.let(::stripTagsClean).orEmpty()
 
-        // Bersihkan elemen non-konten (script, nav, ads, aside, dll.)
-        var cleaned = noiseBlockRegex.replace(noComments, " ")
+        // Ekstrak gambar SEBELUM elemen non-konten (figure/header) dihapus.
+        val rawMainImg = if (extractImages) extractMainImage(noComments, url) else ""
+        val rawMainCredit = if (extractImages && rawMainImg.isNotBlank()) {
+            extractCreditForImage(noComments, rawMainImg, url)
+        } else ""
 
-        // Penjaga kepadatan paragraf: hanya hapus <header>/<footer> jika tidak membungkus badan artikel (>= 3 paragraf).
+        var cleaned = noiseBlockRegex.replace(noComments, " ")
         cleaned = headerFooterBlockRegex.replace(cleaned) { match ->
             val inner = match.groupValues[2]
             val substantialParagraphs = paragraphRegex.findAll(inner)
@@ -160,21 +373,271 @@ object ArticleScraper {
             if (substantialParagraphs >= 3) inner else " "
         }
 
-        // Prioritaskan elemen <article> jika memuat cukup paragraf substansial.
-        val articleMatches = articleTagRegex.findAll(cleaned)
-            .map { extractParagraphs(it.groupValues[1]) }
-            .filter { it.size >= 3 }
-            .maxByOrNull { list -> list.sumOf { it.length } }
+        val bestArticleHtml = articleTagRegex.findAll(cleaned)
+            .map { it.groupValues[1] }
+            .maxByOrNull { extractParagraphs(it).sumOf { p -> p.length } }
+        val articleBodyHtml = if (bestArticleHtml != null && extractParagraphs(bestArticleHtml).size >= 3) {
+            bestArticleHtml
+        } else {
+            cleaned
+        }
 
-        val paragraphs = articleMatches ?: extractParagraphs(cleaned)
+        val contentImages = if (extractImages) {
+            extractContentImages(articleBodyHtml, url, rawMainImg)
+        } else {
+            emptyList()
+        }
+
+        val paragraphs = extractParagraphs(articleBodyHtml)
         val content = paragraphs.joinToString("\n\n")
-        return ScrapedArticle(url = url, title = title, content = content)
+        return ScrapedArticle(
+            url = url,
+            title = title,
+            content = content,
+            mainImageUrl = rawMainImg,
+            mainImageCredit = rawMainCredit,
+            contentImages = contentImages
+        )
+    }
+
+    private fun extractMainImage(html: String, baseUrl: String): String {
+        // 1. og:image
+        metaTagRegex.findAll(html).forEach { match ->
+            val attrs = parseAttributes(match.value)
+            val prop = attrs["property"]?.lowercase().orEmpty()
+            if (prop == "og:image" || prop == "og:image:secure_url") {
+                val resolved = resolveUrl(attrs["content"].orEmpty(), baseUrl)
+                if (resolved.isNotBlank()) return resolved
+            }
+        }
+        // 2. twitter:image
+        metaTagRegex.findAll(html).forEach { match ->
+            val attrs = parseAttributes(match.value)
+            val name = attrs["name"]?.lowercase().orEmpty()
+            if (name == "twitter:image" || name == "twitter:image:src") {
+                val resolved = resolveUrl(attrs["content"].orEmpty(), baseUrl)
+                if (resolved.isNotBlank()) return resolved
+            }
+        }
+        // 3. <link rel="image_src">
+        linkTagRegex.findAll(html).forEach { match ->
+            val attrs = parseAttributes(match.value)
+            val rel = attrs["rel"]?.lowercase().orEmpty()
+            if (rel.split(whitespaceRegex).contains("image_src")) {
+                val resolved = resolveUrl(attrs["href"].orEmpty(), baseUrl)
+                if (resolved.isNotBlank()) return resolved
+            }
+        }
+        // 4. First substantial <img>
+        imgTagRegex.findAll(html).forEach { match ->
+            val attrs = parseAttributes(match.value)
+            val w = attrs["width"]?.toIntOrNull() ?: 0
+            val h = attrs["height"]?.toIntOrNull() ?: 0
+            if ((w in 1..149) || (h in 1..149)) return@forEach
+            val src = bestImageSrc(attrs)
+            val resolved = resolveUrl(src, baseUrl)
+            if (resolved.isNotBlank()) return resolved
+        }
+        return ""
+    }
+
+    private fun extractContentImages(contentHtml: String, baseUrl: String, excludeMainUrl: String): List<ScrapedImageRef> {
+        val seen = mutableSetOf<String>()
+        if (excludeMainUrl.isNotBlank()) {
+            seen.add(normalizeImageDedupKey(excludeMainUrl))
+        }
+        val results = mutableListOf<ScrapedImageRef>()
+
+        // Kumpulkan map caption dari <figure> jika ada
+        val figureCaptions = mutableListOf<Pair<String, String>>()
+        figureBlockRegex.findAll(contentHtml).forEach { fMatch ->
+            val figInner = fMatch.groupValues[1]
+            val cap = figcaptionRegex.find(figInner)?.groupValues?.get(1)?.let(::stripTagsClean).orEmpty()
+            if (cap.isNotBlank()) {
+                imgTagRegex.findAll(figInner).forEach { im ->
+                    val resolved = resolveUrl(bestImageSrc(parseAttributes(im.value)), baseUrl)
+                    if (resolved.isNotBlank()) {
+                        figureCaptions.add(normalizeImageDedupKey(resolved) to cleanCreditText(cap))
+                    }
+                }
+            }
+        }
+        val captionMap = figureCaptions.toMap()
+
+        for (match in imgTagRegex.findAll(contentHtml)) {
+            if (results.size >= MAX_CONTENT_IMAGES) break
+            val attrs = parseAttributes(match.value)
+            val w = attrs["width"]?.toIntOrNull() ?: 0
+            val h = attrs["height"]?.toIntOrNull() ?: 0
+            if ((w in 1..149) || (h in 1..149)) continue
+
+            val resolved = resolveUrl(bestImageSrc(attrs), baseUrl)
+            if (resolved.isBlank()) continue
+            val dedupKey = normalizeImageDedupKey(resolved)
+            if (dedupKey.isBlank() || !seen.add(dedupKey)) continue
+
+            val alt = stripTagsClean(attrs["alt"].orEmpty())
+            val attrCredit = listOf("data-credit", "data-photo-credit", "data-photographer", "data-attribution", "data-copyright")
+                .firstNotNullOfOrNull { key -> attrs[key]?.let(::stripTagsClean)?.takeIf { it.length in 2..180 } }
+            val credit = attrCredit ?: captionMap[dedupKey].orEmpty()
+
+            results.add(
+                ScrapedImageRef(
+                    src = resolved,
+                    alt = alt,
+                    credit = credit,
+                    sourceUrl = baseUrl
+                )
+            )
+        }
+        return results
+    }
+
+    private fun extractJsonLdImageCredit(html: String, imageUrl: String): String {
+        val targetKey = normalizeImageDedupKey(imageUrl)
+        jsonLdScriptRegex.findAll(html).forEach { match ->
+            val raw = match.groupValues[1].trim()
+            if (raw.isEmpty()) return@forEach
+            val parsed = try {
+                if (raw.startsWith("[")) JSONArray(raw) else JSONObject(raw)
+            } catch (_: Exception) {
+                return@forEach
+            }
+            val objects = mutableListOf<JSONObject>()
+            when (parsed) {
+                is JSONArray -> for (i in 0 until parsed.length()) parsed.optJSONObject(i)?.let(objects::add)
+                is JSONObject -> {
+                    val graph = parsed.optJSONArray("@graph")
+                    if (graph != null) {
+                        for (i in 0 until graph.length()) graph.optJSONObject(i)?.let(objects::add)
+                    } else {
+                        objects.add(parsed)
+                    }
+                }
+            }
+            for (obj in objects) {
+                val imgField = obj.opt("image") ?: continue
+                val candidates = mutableListOf<JSONObject>()
+                when (imgField) {
+                    is JSONObject -> candidates.add(imgField)
+                    is JSONArray -> for (i in 0 until imgField.length()) {
+                        imgField.optJSONObject(i)?.let(candidates::add)
+                    }
+                }
+                for (imgObj in candidates) {
+                    val candUrl = imgObj.optString("url").ifBlank { imgObj.optString("contentUrl") }
+                    if (candUrl.isNotBlank() && targetKey.isNotBlank() &&
+                        normalizeImageDedupKey(candUrl) != targetKey
+                    ) continue
+                    for (key in listOf("creditText", "copyrightNotice", "attribution")) {
+                        val value = imgObj.optString(key).trim()
+                        if (value.isNotEmpty()) {
+                            val cleaned = cleanCreditText(stripTagsClean(value))
+                            if (cleaned.length in 2..180) return cleaned
+                        }
+                    }
+                }
+            }
+        }
+        return ""
+    }
+
+    private fun extractCreditForImage(html: String, imageUrl: String, baseUrl: String): String {
+        val jsonLdCredit = extractJsonLdImageCredit(html, imageUrl)
+        if (jsonLdCredit.isNotBlank()) return jsonLdCredit
+        val targetKey = normalizeImageDedupKey(imageUrl)
+        figureBlockRegex.findAll(html).forEach { fMatch ->
+            val inner = fMatch.groupValues[1]
+            val cap = figcaptionRegex.find(inner)?.groupValues?.get(1)?.let(::stripTagsClean).orEmpty()
+            if (cap.isBlank()) return@forEach
+            val matchesImg = imgTagRegex.findAll(inner).any { im ->
+                val resolved = resolveUrl(bestImageSrc(parseAttributes(im.value)), baseUrl)
+                normalizeImageDedupKey(resolved) == targetKey
+            }
+            if (matchesImg) {
+                val cleaned = cleanCreditText(cap)
+                if (cleaned.length in 2..180) return cleaned
+            }
+        }
+        return ""
+    }
+
+    private fun cleanCreditText(raw: String): String {
+        val text = whitespaceRegex.replace(raw.trim(), " ")
+            .replace(Regex("""^(?:photo|foto)\s*(?:credit|kredit)?\s*[:\-]\s*""", RegexOption.IGNORE_CASE), "")
+        val parenMatches = parenRegex.findAll(text).map { it.groupValues[1].trim() }.toList().asReversed()
+        for (candidate in parenMatches) {
+            if (agencyRegex.containsMatchIn(candidate)) return candidate
+            if (candidate.matches(Regex("""^[A-Z0-9][A-Z0-9 .&/_\-]{2,179}$""")) &&
+                (candidate.contains('/') || candidate.contains(" - "))
+            ) {
+                return candidate
+            }
+        }
+        return text
+    }
+
+    private fun bestImageSrc(attrs: Map<String, String>): String {
+        for (key in listOf("src", "data-src", "data-lazy-src", "data-original")) {
+            val v = attrs[key]?.trim().orEmpty()
+            if (v.isNotEmpty() && !v.startsWith("data:", ignoreCase = true)) return v
+        }
+        for (key in listOf("srcset", "data-srcset")) {
+            val srcset = attrs[key]?.trim().orEmpty()
+            if (srcset.isNotEmpty()) {
+                val first = srcset.split(',').firstOrNull()?.trim()?.split(whitespaceRegex)?.firstOrNull().orEmpty()
+                if (first.isNotEmpty() && !first.startsWith("data:", ignoreCase = true)) return first
+            }
+        }
+        return ""
+    }
+
+    private fun resolveUrl(rawSrc: String, baseUrl: String): String {
+        val src = decodeEntities(rawSrc.trim())
+        if (src.isEmpty() || src.startsWith("data:", ignoreCase = true)) return ""
+        return try {
+            val resolved = when {
+                src.startsWith("http://", true) || src.startsWith("https://", true) -> src
+                src.startsWith("//") -> {
+                    val scheme = URI(baseUrl).scheme ?: "https"
+                    "$scheme:$src"
+                }
+                else -> URI(baseUrl).resolve(src).toString()
+            }
+            HtmlFormatter.sanitizeUrl(resolved)?.takeIf {
+                it.startsWith("http://", true) || it.startsWith("https://", true)
+            }.orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    fun normalizeImageDedupKey(url: String): String {
+        return try {
+            val uri = URI(url.trim())
+            val host = uri.host?.lowercase().orEmpty()
+            val path = uri.path.orEmpty()
+            val file = path.substringAfterLast('/').substringBeforeLast('.').lowercase()
+            if (host.isBlank()) url.lowercase() else if (file.isBlank()) "$host|$path" else "$host|$file"
+        } catch (_: Exception) {
+            url.lowercase()
+        }
+    }
+
+    private fun parseAttributes(tagHtml: String): Map<String, String> {
+        val map = mutableMapOf<String, String>()
+        attrRegex.findAll(tagHtml).forEach { m ->
+            val key = m.groupValues[1].lowercase()
+            val value = m.groupValues[2].ifEmpty { m.groupValues[3].ifEmpty { m.groupValues[4] } }
+            map[key] = value
+        }
+        return map
     }
 
     private fun extractParagraphs(html: String): List<String> {
         return paragraphRegex.findAll(html)
             .map { stripTagsClean(it.groupValues[1]) }
-            .filter { it.length >= MIN_PARAGRAPH_CHARS }
+            .filter { it.length >= MIN_PARAGRAPH_CHARS && !boilerplatePhrases.contains(it.lowercase()) }
             .distinct()
             .toList()
     }
@@ -183,8 +646,6 @@ object ArticleScraper {
         val noTags = htmlTagRegex.replace(fragment, " ")
         return whitespaceRegex.replace(decodeEntities(noTags), " ").trim()
     }
-
-    private val numericEntityRegex = Regex("""&#(x?[0-9a-fA-F]+);""")
 
     private fun decodeEntities(input: String): String {
         val named = input

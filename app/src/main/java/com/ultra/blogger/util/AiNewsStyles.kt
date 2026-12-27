@@ -1,10 +1,27 @@
 package com.ultra.blogger.util
 
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
 data class AiWritingStyle(
     val slug: String,
     val label: String,
     val description: String,
-    val prompt: String
+    val prompt: String,
+    val isCustom: Boolean = false,
+    val role: String = "",
+    val rules: String = ""
+)
+
+data class ScrapedImageRef(
+    val src: String,
+    val alt: String,
+    val credit: String = "",
+    val sourceUrl: String = ""
 )
 
 object AiNewsStyles {
@@ -226,8 +243,67 @@ WRITING RULES:
         )
     )
 
-    fun getBySlug(slug: String): AiWritingStyle {
-        return builtInStyles.find { it.slug == slug } ?: builtInStyles.first()
+    fun parseCustomStyles(jsonStr: String): List<AiWritingStyle> {
+        if (jsonStr.isBlank() || jsonStr == "[]") return emptyList()
+        return try {
+            val arr = JSONArray(jsonStr)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val slug = obj.optString("slug").trim()
+                    val label = obj.optString("label").trim()
+                    val rules = obj.optString("rules").trim()
+                    if (slug.isEmpty() || label.isEmpty() || rules.isEmpty()) continue
+                    val role = obj.optString("role").trim()
+                    val description = obj.optString("description").trim()
+                    val prompt = buildCustomPrompt(role, rules)
+                    add(
+                        AiWritingStyle(
+                            slug = slug,
+                            label = label,
+                            description = description.ifBlank { "Gaya tulis kustom." },
+                            prompt = prompt,
+                            isCustom = true,
+                            role = role,
+                            rules = rules
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun serializeCustomStyles(styles: List<AiWritingStyle>): String {
+        val arr = JSONArray()
+        styles.filter { it.isCustom }.forEach { style ->
+            arr.put(
+                JSONObject()
+                    .put("slug", style.slug)
+                    .put("label", style.label)
+                    .put("description", style.description)
+                    .put("role", style.role)
+                    .put("rules", style.rules)
+            )
+        }
+        return arr.toString()
+    }
+
+    fun buildCustomPrompt(role: String, rules: String): String {
+        val roleBlock = role.trim().ifBlank {
+            "You are a professional editor and article writer. Rewrite the following article with these rules:"
+        }
+        return "$roleBlock\n\n$OUTPUT_FORMAT_BLOCK\n\nWRITING RULES:\n${rules.trim()}"
+    }
+
+    fun allStyles(customStylesJson: String): List<AiWritingStyle> {
+        return builtInStyles + parseCustomStyles(customStylesJson)
+    }
+
+    fun getBySlug(slug: String, customStylesJson: String = "[]"): AiWritingStyle {
+        val all = allStyles(customStylesJson)
+        return all.find { it.slug == slug } ?: builtInStyles.first()
     }
 
     fun buildLanguageInstruction(outputLanguage: String): String {
@@ -238,24 +314,66 @@ WRITING RULES:
         return "You are a native $clean speaker and a senior article writer who deeply understands the language of $clean in a fluent and natural way. Extract all necessary information from the source, then write the article in fluent, natural language appropriate for $clean.\n\n"
     }
 
+    fun buildImageInstruction(images: List<ScrapedImageRef>): String {
+        if (images.isEmpty()) return ""
+        val lines = images.mapIndexed { idx, img ->
+            val alt = img.alt.ifBlank { "(no description)" }
+            "[${idx + 1}] $alt"
+        }
+        return "\n\nAVAILABLE IMAGES (each described by its original alt text below):\n" +
+            lines.joinToString("\n") +
+            "\n\nIf and only if an image is genuinely relevant to a specific point in the article, " +
+            "insert the exact marker \"[[GAMBAR:N]]\" (replace N with the image number above) " +
+            "alone on its own line, at the paragraph break where that image belongs. " +
+            "Use each image number at most once. It is fine to use zero, some, or all of them — " +
+            "never force an irrelevant image in. Never invent a number that is not listed above. " +
+            "Do not add any caption or description text yourself — output only the bare marker."
+    }
+
+    fun buildSiteContext(siteName: String, enabled: Boolean): String {
+        if (!enabled) return ""
+        val cleanSite = siteName.trim().ifBlank { "Ultra Blogger" }
+        val now = Date()
+        val locale = Locale("id", "ID")
+        val day = SimpleDateFormat("EEEE", locale).format(now)
+        val dateNum = SimpleDateFormat("d", locale).format(now)
+        val month = SimpleDateFormat("MMMM", locale).format(now)
+        val year = SimpleDateFormat("yyyy", locale).format(now)
+        val tz = TimeZone.getDefault().id
+        return buildString {
+            append("\n\nKONTEKS SITUS & WAKTU PUBLIKASI:\n")
+            append("Nama situs: ").append(cleanSite).append('\n')
+            append("Hari: ").append(day).append('\n')
+            append("Tanggal: ").append(dateNum).append(' ').append(month).append(' ').append(year)
+                .append(" (").append(tz).append(")\n")
+            append("Gunakan konteks ini hanya untuk personalisasi identitas publikasi bila relevan — bukan sebagai fakta dari berita sumber.\n")
+        }
+    }
+
     fun buildPrompt(
         articleText: String,
         styleSlug: String,
         outputLanguage: String,
-        sourceCount: Int = 1
+        sourceCount: Int = 1,
+        images: List<ScrapedImageRef> = emptyList(),
+        siteInfoEnabled: Boolean = true,
+        siteName: String = "",
+        customStylesJson: String = "[]"
     ): String {
         val langRule = buildLanguageInstruction(outputLanguage)
-        val style = getBySlug(styleSlug)
+        val style = getBySlug(styleSlug, customStylesJson)
         val multiHeader = if (sourceCount > 1) {
             "\n\nYou are given $sourceCount different source articles. Combine them into ONE comprehensive, cohesive article without mentioning the number of sources."
         } else {
             ""
         }
+        val imageBlock = buildImageInstruction(images)
         val separator = if (sourceCount > 1) {
             "\n\n---\n\nSOURCE ARTICLES:\n\n"
         } else {
             "\n\n---\n\nSOURCE ARTICLE:\n\n"
         }
-        return langRule + style.prompt + multiHeader + separator + articleText.trim()
+        val siteContext = buildSiteContext(siteName, siteInfoEnabled)
+        return langRule + style.prompt + multiHeader + imageBlock + separator + articleText.trim() + siteContext
     }
 }
