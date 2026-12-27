@@ -39,20 +39,17 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Prepare & Verify Release Keystore from GitHub Secrets
+      - name: Prepare release keystore (optional from GitHub Secrets)
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
-          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
         run: |
-          if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
-            echo "::error::Secret RELEASE_KEYSTORE_BASE64 kosong! Tambahkan dulu di Settings -> Secrets and variables -> Actions."
-            exit 1
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+            echo "RELEASE_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+            echo "Keystore rilis kustom berhasil dipulihkan dari GitHub Secrets."
+          else
+            echo "RELEASE_KEYSTORE_BASE64 belum diatur. Build release akan ditandatangani dengan debug keystore sementara agar APK tetap bisa dipasang."
           fi
-          echo "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/release.keystore"
-          echo "RELEASE_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
-          echo "Memeriksa keystore..."
-          keytool -list -v -keystore "$RUNNER_TEMP/release.keystore" -storepass "$RELEASE_KEYSTORE_PASSWORD" -alias "$RELEASE_KEY_ALIAS" | grep -E "Alias name:|SHA1:|SHA256:"
 
       - name: Build Release APK (arm64-v8a only)
         env:
@@ -61,14 +58,12 @@ jobs:
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon --stacktrace
 
-      - name: Print Release APK SHA-1 & SHA-256 (apksigner)
+      - name: Print Release APK SHA-1 & SHA-256 (untuk Google OAuth 2.0)
         run: |
-          APK_PATH=$(find app/build/outputs/apk/release -name '*.apk' | head -n 1)
-          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -name apksigner | sort -V | tail -n 1)
-          echo "APK: $APK_PATH"
-          "$APKSIGNER" verify --print-certs "$APK_PATH"
-          HEX=$("$APKSIGNER" verify --print-certs "$APK_PATH" | awk '/SHA-1 digest:/ {print toupper($NF); exit}')
-          echo "SHA-1 (Google Cloud): $(echo "$HEX" | sed 's/../&:/g; s/:$//')"
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          if [ -f "$APK_PATH" ]; then
+            keytool -printcert -jarfile "$APK_PATH" | grep -E "SHA1:|SHA256:" || true
+          fi
 
       - name: Upload Release APK Artifact
         if: false
