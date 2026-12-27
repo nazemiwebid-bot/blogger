@@ -51,6 +51,15 @@ interface BloggerApiService {
         @Query("fetchBodies") fetchBodies: Boolean = true,
         @Query("fetchImages") fetchImages: Boolean = true,
         @Query("maxResults") maxResults: Int = 50,
+        @Query("orderBy") orderBy: String = "UPDATED",
+        @Query("pageToken") pageToken: String? = null
+    ): PostListResponse
+
+    @GET("blogs/{blogId}/posts/search")
+    suspend fun searchPosts(
+        @Path("blogId") blogId: String,
+        @Query("q") query: String,
+        @Query("fetchBodies") fetchBodies: Boolean = true,
         @Query("orderBy") orderBy: String = "UPDATED"
     ): PostListResponse
 
@@ -71,7 +80,8 @@ interface BloggerApiService {
     @POST("blogs/{blogId}/posts/{postId}/publish")
     suspend fun publishPost(
         @Path("blogId") blogId: String,
-        @Path("postId") postId: String
+        @Path("postId") postId: String,
+        @Query("publishDate") publishDate: String? = null
     ): Post
 
     @POST("blogs/{blogId}/posts/{postId}/revert")
@@ -93,7 +103,8 @@ interface BloggerApiService {
         @Path("blogId") blogId: String,
         @Query("status") status: List<String>? = null,
         @Query("fetchBodies") fetchBodies: Boolean = true,
-        @Query("maxResults") maxResults: Int = 50
+        @Query("maxResults") maxResults: Int = 50,
+        @Query("pageToken") pageToken: String? = null
     ): PageListResponse
 
     @POST("blogs/{blogId}/pages")
@@ -135,7 +146,8 @@ interface BloggerApiService {
         @Path("blogId") blogId: String,
         @Query("status") status: List<String>? = null,
         @Query("fetchBodies") fetchBodies: Boolean = true,
-        @Query("maxResults") maxResults: Int = 50
+        @Query("maxResults") maxResults: Int = 50,
+        @Query("pageToken") pageToken: String? = null
     ): CommentListResponse
 
     @POST("blogs/{blogId}/posts/{postId}/comments/{commentId}/approve")

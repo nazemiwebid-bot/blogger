@@ -7,6 +7,7 @@ import com.ultra.blogger.data.model.Comment
 import com.ultra.blogger.data.model.Page
 import com.ultra.blogger.data.model.PageRequest
 import com.ultra.blogger.data.model.PageViewsResponse
+import com.ultra.blogger.data.model.PagedResult
 import com.ultra.blogger.data.model.Post
 import com.ultra.blogger.data.model.PostRequest
 import com.ultra.blogger.data.model.ResourceId
@@ -40,14 +41,23 @@ class BloggerRepository {
         api.getBlogPageViews(blogId)
     }
 
-    suspend fun fetchPosts(blogId: String, statusFilter: String = "ALL"): Result<List<Post>> = runCatching {
+    suspend fun fetchPosts(
+        blogId: String,
+        statusFilter: String = "ALL",
+        pageToken: String? = null
+    ): Result<PagedResult<Post>> = runCatching {
         val statuses = when (statusFilter) {
             "LIVE" -> listOf("LIVE")
             "DRAFT" -> listOf("DRAFT")
             "SCHEDULED" -> listOf("SCHEDULED")
             else -> listOf("LIVE", "DRAFT", "SCHEDULED")
         }
-        api.listPosts(blogId = blogId, status = statuses).items.orEmpty()
+        val resp = api.listPosts(blogId = blogId, status = statuses, pageToken = pageToken)
+        PagedResult(items = resp.items.orEmpty(), nextPageToken = resp.nextPageToken)
+    }
+
+    suspend fun searchPosts(blogId: String, query: String): Result<List<Post>> = runCatching {
+        api.searchPosts(blogId = blogId, query = query.trim()).items.orEmpty()
     }
 
     suspend fun savePost(
@@ -56,21 +66,36 @@ class BloggerRepository {
         title: String,
         content: String,
         labels: List<String>,
-        asDraft: Boolean
+        asDraft: Boolean,
+        scheduledPublishIso: String? = null
     ): Result<Post> = runCatching {
         val request = PostRequest(
             blog = ResourceId(blogId),
             title = title,
             content = content,
-            labels = labels.ifEmpty { null }
+            labels = labels.ifEmpty { null },
+            published = scheduledPublishIso
         )
         if (postId.isNullOrBlank()) {
-            api.insertPost(blogId = blogId, isDraft = asDraft, post = request)
+            val created = api.insertPost(
+                blogId = blogId,
+                isDraft = asDraft || !scheduledPublishIso.isNullOrBlank(),
+                post = request
+            )
+            if (!asDraft && !scheduledPublishIso.isNullOrBlank()) {
+                api.publishPost(blogId = blogId, postId = created.id, publishDate = scheduledPublishIso)
+            } else {
+                created
+            }
         } else {
             val updated = api.updatePost(blogId = blogId, postId = postId, post = request)
             when {
-                !asDraft && updated.status == "DRAFT" -> api.publishPost(blogId = blogId, postId = postId)
-                asDraft && updated.status == "LIVE" -> api.revertPost(blogId = blogId, postId = postId)
+                !asDraft && !scheduledPublishIso.isNullOrBlank() ->
+                    api.publishPost(blogId = blogId, postId = postId, publishDate = scheduledPublishIso)
+                !asDraft && updated.status == "DRAFT" ->
+                    api.publishPost(blogId = blogId, postId = postId)
+                asDraft && updated.status == "LIVE" ->
+                    api.revertPost(blogId = blogId, postId = postId)
                 else -> updated
             }
         }
@@ -84,13 +109,21 @@ class BloggerRepository {
         api.revertPost(blogId, postId)
     }
 
-    suspend fun deletePost(blogId: String, postId: String): Result<Unit> = runCatching {
-        val resp = api.deletePost(blogId, postId)
+    suspend fun deletePost(blogId: String, postId: String, useTrash: Boolean = true): Result<Unit> = runCatching {
+        val resp = api.deletePost(blogId, postId, useTrash = useTrash)
         if (!resp.isSuccessful) error("Gagal menghapus postingan (${resp.code()})")
     }
 
-    suspend fun fetchPages(blogId: String): Result<List<Page>> = runCatching {
-        api.listPages(blogId = blogId, status = listOf("LIVE", "DRAFT")).items.orEmpty()
+    suspend fun fetchPages(
+        blogId: String,
+        pageToken: String? = null
+    ): Result<PagedResult<Page>> = runCatching {
+        val resp = api.listPages(
+            blogId = blogId,
+            status = listOf("LIVE", "DRAFT"),
+            pageToken = pageToken
+        )
+        PagedResult(items = resp.items.orEmpty(), nextPageToken = resp.nextPageToken)
     }
 
     suspend fun savePage(
@@ -125,19 +158,24 @@ class BloggerRepository {
         api.revertPage(blogId, pageId)
     }
 
-    suspend fun deletePage(blogId: String, pageId: String): Result<Unit> = runCatching {
-        val resp = api.deletePage(blogId, pageId)
+    suspend fun deletePage(blogId: String, pageId: String, useTrash: Boolean = true): Result<Unit> = runCatching {
+        val resp = api.deletePage(blogId, pageId, useTrash = useTrash)
         if (!resp.isSuccessful) error("Gagal menghapus halaman (${resp.code()})")
     }
 
-    suspend fun fetchComments(blogId: String, statusFilter: String = "ALL"): Result<List<Comment>> = runCatching {
+    suspend fun fetchComments(
+        blogId: String,
+        statusFilter: String = "ALL",
+        pageToken: String? = null
+    ): Result<PagedResult<Comment>> = runCatching {
         val statuses = when (statusFilter) {
             "LIVE" -> listOf("LIVE")
             "PENDING" -> listOf("PENDING")
             "SPAM" -> listOf("SPAM")
             else -> listOf("LIVE", "PENDING", "SPAM")
         }
-        api.listCommentsByBlog(blogId = blogId, status = statuses).items.orEmpty()
+        val resp = api.listCommentsByBlog(blogId = blogId, status = statuses, pageToken = pageToken)
+        PagedResult(items = resp.items.orEmpty(), nextPageToken = resp.nextPageToken)
     }
 
     suspend fun approveComment(blogId: String, postId: String, commentId: String): Result<Comment> = runCatching {

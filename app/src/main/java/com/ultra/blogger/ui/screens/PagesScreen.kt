@@ -10,20 +10,27 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Publish
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Unpublished
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,10 +49,15 @@ import com.ultra.blogger.util.PostStatsHelper
 @Composable
 fun PagesScreen(
     pages: List<Page>,
+    hasMore: Boolean,
+    isLoadingMore: Boolean,
+    onLoadMore: () -> Unit,
     onEditPage: (Page) -> Unit,
     onPublishPage: (Page) -> Unit,
     onRevertPage: (Page) -> Unit,
-    onDeletePage: (Page) -> Unit
+    onDeletePage: (Page, Boolean) -> Unit,
+    onOpenPageExternal: (Page) -> Unit,
+    onSharePage: (Page) -> Unit
 ) {
     var pendingDelete by remember { mutableStateOf<Page?>(null) }
 
@@ -115,29 +127,71 @@ fun PagesScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { onEditPage(page) }) {
-                            Icon(Icons.Default.Edit, contentDescription = "Edit Halaman")
-                        }
-                        if (page.status == "DRAFT") {
-                            IconButton(onClick = { onPublishPage(page) }) {
-                                Icon(Icons.Default.Publish, contentDescription = "Publikasikan")
+                        if (!page.url.isNullOrBlank()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { onOpenPageExternal(page) }) {
+                                    Icon(
+                                        Icons.Default.OpenInBrowser,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Lihat")
+                                }
+                                IconButton(onClick = { onSharePage(page) }) {
+                                    Icon(Icons.Default.Share, contentDescription = "Bagikan")
+                                }
                             }
                         } else {
-                            IconButton(onClick = { onRevertPage(page) }) {
-                                Icon(Icons.Default.Unpublished, contentDescription = "Jadikan Draf")
-                            }
+                            Spacer(modifier = Modifier.width(1.dp))
                         }
-                        IconButton(onClick = { pendingDelete = page }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Hapus")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { onEditPage(page) }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Edit Halaman")
+                            }
+                            if (page.status == "DRAFT") {
+                                IconButton(onClick = { onPublishPage(page) }) {
+                                    Icon(Icons.Default.Publish, contentDescription = "Publikasikan")
+                                }
+                            } else {
+                                IconButton(onClick = { onRevertPage(page) }) {
+                                    Icon(Icons.Default.Unpublished, contentDescription = "Jadikan Draf")
+                                }
+                            }
+                            IconButton(onClick = { pendingDelete = page }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Hapus")
+                            }
                         }
                     }
                 }
             }
         }
+
+        if (hasMore) {
+            item {
+                OutlinedButton(
+                    onClick = onLoadMore,
+                    enabled = !isLoadingMore,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp)
+                ) {
+                    if (isLoadingMore) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        Text("Muat Lebih Banyak Halaman")
+                    }
+                }
+            }
+        }
+
         item { Spacer(modifier = Modifier.height(80.dp)) }
     }
 
@@ -145,12 +199,18 @@ fun PagesScreen(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("Hapus Halaman?") },
-            text = { Text("Halaman \"${page.title}\" akan dipindahkan ke sampah.") },
+            text = { Text("Pilih apakah \"${page.title}\" dipindahkan ke sampah atau dihapus permanen.") },
             confirmButton = {
-                TextButton(onClick = {
-                    onDeletePage(page)
-                    pendingDelete = null
-                }) { Text("Hapus") }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        onDeletePage(page, false)
+                        pendingDelete = null
+                    }) { Text("Hapus Permanen", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = {
+                        onDeletePage(page, true)
+                        pendingDelete = null
+                    }) { Text("Ke Sampah") }
+                }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDelete = null }) { Text("Batal") }

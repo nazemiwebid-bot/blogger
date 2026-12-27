@@ -1,5 +1,7 @@
 package com.ultra.blogger.util
 
+import android.text.Html
+
 object HtmlFormatter {
     private val voidTags = setOf(
         "area", "base", "br", "col", "embed", "hr", "img", "input",
@@ -12,6 +14,92 @@ object HtmlFormatter {
         "blockquote", "pre", "figure", "figcaption", "form"
     )
     private val tokenRegex = Regex("(<!--.*?-->|</?[^>]+>|[^<]+)", setOf(RegexOption.DOT_MATCHES_ALL))
+    private val htmlTagDetectRegex = Regex("<[a-zA-Z!/][^>]*>")
+    private val paragraphSplitRegex = Regex("\\r?\\n\\s*\\r?\\n")
+    private val mdImageRegex = Regex("!\\[([^\\]]*)]\\(([^)\\s]+)\\)")
+    private val mdLinkRegex = Regex("\\[([^\\]]+)]\\(([^)\\s]+)\\)")
+    private val mdBoldRegex = Regex("\\*\\*(.+?)\\*\\*")
+    private val mdItalicRegex = Regex("(?<!\\*)\\*(?!\\*)(.+?)(?<!\\*)\\*(?!\\*)")
+
+    fun containsHtmlTags(text: String): Boolean {
+        return htmlTagDetectRegex.containsMatchIn(text)
+    }
+
+    /**
+     * Mengubah teks dari Mode Penulis (teks biasa / Markdown ringan) menjadi HTML rapi.
+     * Jika teks sudah mengandung tag HTML, format ulang saja tanpa membungkus ganda.
+     */
+    fun plainTextToHtml(text: String): String {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return ""
+        if (containsHtmlTags(trimmed)) {
+            return prettyPrint(trimmed)
+        }
+        return paragraphSplitRegex.split(trimmed)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString("\n\n") { block ->
+                val lines = block.replace("\r\n", "\n").lines().map { it.trimEnd() }
+                when {
+                    lines.size == 1 && lines[0].startsWith("### ") ->
+                        "<h3>${applyInlineMarkdown(lines[0].removePrefix("### ").trim())}</h3>"
+                    lines.size == 1 && lines[0].startsWith("## ") ->
+                        "<h2>${applyInlineMarkdown(lines[0].removePrefix("## ").trim())}</h2>"
+                    lines.size == 1 && lines[0].startsWith("# ") ->
+                        "<h2>${applyInlineMarkdown(lines[0].removePrefix("# ").trim())}</h2>"
+                    lines.all { it.startsWith("> ") || it == ">" } -> {
+                        val quoteBody = lines.joinToString("<br />\n") {
+                            applyInlineMarkdown(it.removePrefix(">").trim())
+                        }
+                        "<blockquote>$quoteBody</blockquote>"
+                    }
+                    lines.all { it.startsWith("- ") || it.startsWith("* ") } -> {
+                        val items = lines.joinToString("\n") {
+                            "  <li>${applyInlineMarkdown(it.drop(2).trim())}</li>"
+                        }
+                        "<ul>\n$items\n</ul>"
+                    }
+                    else -> {
+                        val body = lines.joinToString("<br />\n") { line ->
+                            applyInlineMarkdown(line)
+                        }
+                        "<p>$body</p>"
+                    }
+                }
+            }
+    }
+
+    private fun applyInlineMarkdown(line: String): String {
+        var result = line
+        result = mdImageRegex.replace(result) { match ->
+            val alt = match.groupValues[1]
+            val url = match.groupValues[2]
+            "<img src=\"$url\" alt=\"$alt\" style=\"max-width:100%;\" />"
+        }
+        result = mdLinkRegex.replace(result) { match ->
+            val label = match.groupValues[1]
+            val url = match.groupValues[2]
+            "<a href=\"$url\" target=\"_blank\">$label</a>"
+        }
+        result = mdBoldRegex.replace(result) { match ->
+            "<b>${match.groupValues[1]}</b>"
+        }
+        result = mdItalicRegex.replace(result) { match ->
+            "<i>${match.groupValues[1]}</i>"
+        }
+        return result
+    }
+
+    /**
+     * Mengubah HTML menjadi teks biasa yang nyaman dibaca di Mode Penulis.
+     */
+    fun htmlToReadableText(html: String): String {
+        if (html.isBlank()) return ""
+        return Html.fromHtml(html, Html.FROM_HTML_MODE_COMPACT)
+            .toString()
+            .replace('\u00A0', ' ')
+            .trim()
+    }
 
     fun prettyPrint(rawHtml: String): String {
         if (rawHtml.isBlank()) return ""

@@ -64,7 +64,8 @@ data class PostRequest(
     val blog: ResourceId? = null,
     val title: String,
     val content: String,
-    val labels: List<String>? = null
+    val labels: List<String>? = null,
+    val published: String? = null
 )
 
 data class PageListResponse(
@@ -129,4 +130,9 @@ data class RepliesSummary(
     @SerializedName("totalItems")
     val totalItems: String? = "0",
     val selfLink: String? = null
+)
+
+data class PagedResult<T>(
+    val items: List<T>,
+    val nextPageToken: String?
 )
