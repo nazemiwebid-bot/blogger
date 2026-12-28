@@ -160,7 +160,7 @@ fun PagesScreen(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("Hapus Halaman?") },
-            text = { Text("Pilih apakah \"${page.title}\" dipindahkan ke sampah atau dihapus permanen.") },
+            text = { Text("Pilih apakah \"${page.title}\" dipindahkan ke sampah atau dihapus permanen. Gambar Google Drive di dalam halaman ini juga akan ikut diproses.") },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = {

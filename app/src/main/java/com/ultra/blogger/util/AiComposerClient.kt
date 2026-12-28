@@ -217,15 +217,22 @@ object AiComposerClient {
         }
     }
 
-    private fun parseGeminiMajorVersion(id: String): Int? =
-        geminiVersionRegex.find(id)?.groupValues?.get(1)?.toIntOrNull()
+    private fun parseGeminiMajorVersion(id: String): Int? {
+        val lower = id.lowercase()
+        if (lower.startsWith("gemini-helium")) return 4
+        return geminiVersionRegex.find(lower)?.groupValues?.get(1)?.toIntOrNull()
+    }
 
     private fun modelSortScore(id: String): Int {
         val lower = id.lowercase()
         val match = geminiVersionRegex.find(lower)
-        val major = match?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val major = parseGeminiMajorVersion(lower) ?: 0
         val minor = match?.groupValues?.getOrNull(2)?.toIntOrNull() ?: 0
         var score = major * 100 + minor * 10
+        if (lower.contains("carbon")) score += 6
+        if (lower.contains("neon")) score += 5
+        if (lower.contains("helium")) score += 4
+        if (lower.contains("hydrogen")) score += 3
         if (lower.contains("flash") && !lower.contains("lite")) score += 5
         if (lower.contains("pro")) score += 3
         if (lower.contains("lite")) score += 1
@@ -235,9 +242,10 @@ object AiComposerClient {
     private fun callGemini(apiKey: String, model: String, prompt: String, reasoningEnabled: Boolean): String {
         val url = "$GEMINI_BASE/$model:generateContent"
         val major = parseGeminiMajorVersion(model) ?: 0
-        val genConfig = if (reasoningEnabled && major >= 3) {
+        val genConfig = if (major >= 3) {
+            val level = if (reasoningEnabled) "high" else "medium"
             JSONObject()
-                .put("thinkingConfig", JSONObject().put("thinkingLevel", "high"))
+                .put("thinkingConfig", JSONObject().put("thinkingLevel", level))
                 .put("maxOutputTokens", 65536)
         } else {
             JSONObject()
@@ -276,7 +284,13 @@ object AiComposerClient {
             error("Konten diblokir oleh filter keamanan Gemini.")
         }
         val parts = firstCandidate?.optJSONObject("content")?.optJSONArray("parts")
-            ?: error("Respons Gemini tidak berisi teks (finishReason: ${finishReason.ifBlank { "unknown" }}).")
+            ?: error(
+                if (finishReason == "MAX_TOKENS") {
+                    "Batas token habis sebelum jawaban selesai (MAX_TOKENS). Coba nonaktifkan Reasoning atau pilih model lebih ringan."
+                } else {
+                    "Respons Gemini tidak berisi teks (finishReason: ${finishReason.ifBlank { "unknown" }})."
+                }
+            )
         val sb = StringBuilder()
         for (i in 0 until parts.length()) {
             val part = parts.optJSONObject(i) ?: continue
@@ -284,7 +298,11 @@ object AiComposerClient {
             sb.append(part.optString("text").orEmpty())
         }
         return sb.toString().trim().ifBlank {
-            error("Respons Gemini kosong.")
+            if (finishReason == "MAX_TOKENS") {
+                error("Batas token habis saat proses berpikir (MAX_TOKENS). Coba nonaktifkan Reasoning atau pilih model lebih ringan.")
+            } else {
+                error("Respons Gemini kosong.")
+            }
         }
     }
 

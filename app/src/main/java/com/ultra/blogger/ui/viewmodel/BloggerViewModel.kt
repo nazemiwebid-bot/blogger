@@ -283,10 +283,15 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         loadBlogsJob?.cancel()
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         loadBlogsJob = viewModelScope.launch {
-            val user = repository.fetchCurrentUser().getOrNull()
+            val (userRes, blogsRes) = coroutineScope {
+                val userDeferred = async { repository.fetchCurrentUser() }
+                val blogsDeferred = async { repository.fetchBlogs() }
+                userDeferred.await() to blogsDeferred.await()
+            }
+            val user = userRes.getOrNull()
             val userName = user?.displayName
             val userUrl = user?.url
-            repository.fetchBlogs().onSuccess { blogs ->
+            blogsRes.onSuccess { blogs ->
                 if (persistAutoLoginOnSuccess) {
                     prefs.setAutoLoginEnabled(true)
                 }
@@ -321,10 +326,10 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                         currentUserUrl = userUrl,
                         blogs = blogs,
                         selectedBlog = chosen,
-                        isLoading = false
+                        isLoading = true
                     )
                 }
-                refreshAllForSelectedBlog()
+                refreshAllForSelectedBlog(refreshBlogsList = false)
             }.onFailure { err ->
                 val isUnauthorized = ErrorMapper.isUnauthorized(err)
                 if (isAutoRestore && isUnauthorized) {
@@ -458,7 +463,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun refreshAllForSelectedBlog() {
+    fun refreshAllForSelectedBlog(refreshBlogsList: Boolean = true) {
         val blog = _uiState.value.selectedBlog
         if (blog == null) {
             reloadBlogs()
@@ -486,7 +491,9 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                 val pagesDeferred = async { repository.fetchPages(blogId, pageToken = null) }
                 val commentsDeferred = async { repository.fetchComments(blogId, currentCommentFilter, pageToken = null, postId = currentCommentPostId) }
                 val viewsDeferred = async { repository.fetchPageViews(blogId) }
-                val blogsDeferred = async { repository.fetchBlogs() }
+                val blogsDeferred = async {
+                    if (refreshBlogsList) repository.fetchBlogs() else Result.success(_uiState.value.blogs)
+                }
                 Quintuple(
                     postsDeferred.await(),
                     pagesDeferred.await(),
@@ -1170,17 +1177,105 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    private data class DriveCleanupPlan(
+        val fileIdsToProcess: List<String>,
+        val skippedSharedCount: Int
+    )
+
+    private fun buildDriveCleanupPlan(
+        targetContent: String?,
+        excludePostId: String? = null,
+        excludePageId: String? = null
+    ): DriveCleanupPlan {
+        val targetIds = targetContent
+            ?.let { ImageUploadHelper.extractDriveFileIds(it) }
+            .orEmpty()
+        if (targetIds.isEmpty()) {
+            return DriveCleanupPlan(emptyList(), 0)
+        }
+        val snapshot = _uiState.value
+        val otherReferencedIds = buildSet {
+            snapshot.posts
+                .asSequence()
+                .filter { excludePostId == null || it.id != excludePostId }
+                .flatMap { ImageUploadHelper.extractDriveFileIds(it.content).asSequence() }
+                .forEach { add(it) }
+            snapshot.pages
+                .asSequence()
+                .filter { excludePageId == null || it.id != excludePageId }
+                .flatMap { ImageUploadHelper.extractDriveFileIds(it.content).asSequence() }
+                .forEach { add(it) }
+        }
+        val (sharedIds, uniqueIds) = targetIds.partition { it in otherReferencedIds }
+        return DriveCleanupPlan(
+            fileIdsToProcess = uniqueIds,
+            skippedSharedCount = sharedIds.size
+        )
+    }
+
+    private suspend fun cleanupDriveImagesAfterDelete(
+        baseMessage: String,
+        plan: DriveCleanupPlan,
+        useTrash: Boolean
+    ): String {
+        val sharedNote = if (plan.skippedSharedCount > 0) {
+            " ${plan.skippedSharedCount} gambar dipertahankan karena masih dipakai di konten lain."
+        } else {
+            ""
+        }
+        if (plan.fileIdsToProcess.isEmpty()) {
+            return "$baseMessage$sharedNote"
+        }
+        val token = RetrofitClient.getAccessToken()
+        if (token.isNullOrBlank()) {
+            return "$baseMessage Gambar Drive tidak dapat diproses (sesi Google tidak tersedia).$sharedNote"
+        }
+        val summary = ImageUploadHelper.deleteOrTrashFilesFromDrive(
+            accessToken = token,
+            fileIds = plan.fileIdsToProcess,
+            moveToTrash = useTrash
+        )
+        val actionVerb = if (useTrash) "dipindahkan ke Sampah Drive" else "dihapus dari Google Drive"
+        val reasonHint = when (summary.lastErrorCode) {
+            401 -> " (sesi Google berakhir)"
+            403 -> " (akses Google Drive ditolak)"
+            else -> ""
+        }
+        val driveStatus = when {
+            summary.failedCount > 0 && summary.deletedCount > 0 ->
+                " ${summary.deletedCount} gambar di Drive diproses, ${summary.failedCount} gagal$reasonHint."
+            summary.failedCount > 0 ->
+                " Namun ${summary.failedCount} gambar gagal $actionVerb$reasonHint."
+            summary.deletedCount > 0 && useTrash ->
+                " ${summary.deletedCount} gambar ikut dipindahkan ke Sampah Drive."
+            summary.deletedCount > 0 ->
+                " ${summary.deletedCount} gambar ikut dihapus permanen dari Google Drive."
+            else -> ""
+        }
+        return "$baseMessage$driveStatus$sharedNote"
+    }
+
     fun deletePost(postId: String, useTrash: Boolean = true) {
         val blogId = _uiState.value.selectedBlog?.id ?: return
         val actionKey = "post_del_$postId"
         if (!inFlightItemActions.add(actionKey)) return
+        val targetPost = _uiState.value.posts.firstOrNull { it.id == postId }
+        val cleanupPlan = buildDriveCleanupPlan(
+            targetContent = targetPost?.content,
+            excludePostId = postId
+        )
+
         viewModelScope.launch {
             try {
                 repository.deletePost(blogId, postId, useTrash = useTrash)
                     .onSuccess {
-                        _uiState.update {
-                            it.copy(infoMessage = if (useTrash) "Postingan dipindahkan ke sampah." else "Postingan dihapus permanen.")
+                        val baseMessage = if (useTrash) {
+                            "Postingan dipindahkan ke sampah."
+                        } else {
+                            "Postingan dihapus permanen."
                         }
+                        val finalMessage = cleanupDriveImagesAfterDelete(baseMessage, cleanupPlan, useTrash)
+                        _uiState.update { it.copy(infoMessage = finalMessage) }
                         refreshAllForSelectedBlog()
                     }
                     .onFailure { e -> handleApiError(e, "Gagal menghapus postingan.") }
@@ -1231,13 +1326,23 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         val blogId = _uiState.value.selectedBlog?.id ?: return
         val actionKey = "page_del_$pageId"
         if (!inFlightItemActions.add(actionKey)) return
+        val targetPage = _uiState.value.pages.firstOrNull { it.id == pageId }
+        val cleanupPlan = buildDriveCleanupPlan(
+            targetContent = targetPage?.content,
+            excludePageId = pageId
+        )
+
         viewModelScope.launch {
             try {
                 repository.deletePage(blogId, pageId, useTrash = useTrash)
                     .onSuccess {
-                        _uiState.update {
-                            it.copy(infoMessage = if (useTrash) "Halaman dipindahkan ke sampah." else "Halaman dihapus permanen.")
+                        val baseMessage = if (useTrash) {
+                            "Halaman dipindahkan ke sampah."
+                        } else {
+                            "Halaman dihapus permanen."
                         }
+                        val finalMessage = cleanupDriveImagesAfterDelete(baseMessage, cleanupPlan, useTrash)
+                        _uiState.update { it.copy(infoMessage = finalMessage) }
                         refreshAllForSelectedBlog()
                     }
                     .onFailure { e -> handleApiError(e, "Gagal menghapus halaman.") }

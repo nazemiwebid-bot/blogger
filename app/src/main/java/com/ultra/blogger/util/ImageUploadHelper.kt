@@ -25,6 +25,13 @@ data class DriveUploadResult(
     val folderId: String
 )
 
+data class DriveDeleteSummary(
+    val deletedCount: Int,
+    val failedCount: Int,
+    val skippedNotFoundCount: Int,
+    val lastErrorCode: Int? = null
+)
+
 object ImageUploadHelper {
     private const val MEDIA_FOLDER_NAME = "Ultra Blogger Media"
     private const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
@@ -95,6 +102,94 @@ object ImageUploadHelper {
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    private val driveLh3Regex = Regex(
+        """https?://lh3\.googleusercontent\.com/d/([A-Za-z0-9_-]{10,})(?:[=/?#"'>)&\s]|$)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val driveFileRegex = Regex(
+        """https?://drive\.google\.com/file/d/([A-Za-z0-9_-]{10,})(?:[/?#"'>)&\s]|$)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val driveUcIdRegex = Regex(
+        """https?://drive\.google\.com/uc\?[^"'<>\s]*[?&]id=([A-Za-z0-9_-]{10,})""",
+        RegexOption.IGNORE_CASE
+    )
+    private val driveUcFirstIdRegex = Regex(
+        """https?://drive\.google\.com/uc\?id=([A-Za-z0-9_-]{10,})""",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun extractDriveFileIds(htmlContent: String): List<String> {
+        if (htmlContent.isBlank()) return emptyList()
+        val normalized = htmlContent.replace("&amp;", "&", ignoreCase = true)
+        val ids = LinkedHashSet<String>()
+        for (regex in listOf(driveLh3Regex, driveFileRegex, driveUcIdRegex, driveUcFirstIdRegex)) {
+            regex.findAll(normalized).forEach { match ->
+                val id = match.groupValues.getOrNull(1).orEmpty()
+                if (id.isNotBlank()) ids.add(id)
+            }
+        }
+        return ids.toList()
+    }
+
+    suspend fun deleteOrTrashFilesFromDrive(
+        accessToken: String,
+        fileIds: List<String>,
+        moveToTrash: Boolean
+    ): DriveDeleteSummary = withContext(Dispatchers.IO) {
+        val uniqueIds = fileIds.distinct()
+        if (uniqueIds.isEmpty()) {
+            return@withContext DriveDeleteSummary(0, 0, 0)
+        }
+        if (accessToken.isBlank()) {
+            return@withContext DriveDeleteSummary(0, uniqueIds.size, 0, lastErrorCode = 401)
+        }
+        var deletedCount = 0
+        var failedCount = 0
+        var skippedNotFoundCount = 0
+        var lastErrorCode: Int? = null
+
+        for (fileId in uniqueIds) {
+            try {
+                val request = if (moveToTrash) {
+                    val body = JSONObject().put("trashed", true).toString().toRequestBody(jsonMediaType)
+                    Request.Builder()
+                        .url("https://www.googleapis.com/drive/v3/files/$fileId")
+                        .header("Authorization", "Bearer $accessToken")
+                        .patch(body)
+                        .build()
+                } else {
+                    Request.Builder()
+                        .url("https://www.googleapis.com/drive/v3/files/$fileId")
+                        .header("Authorization", "Bearer $accessToken")
+                        .delete()
+                        .build()
+                }
+                client.newCall(request).execute().use { response ->
+                    when {
+                        response.isSuccessful -> deletedCount++
+                        response.code == 404 -> skippedNotFoundCount++
+                        else -> {
+                            failedCount++
+                            lastErrorCode = response.code
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failedCount++
+            }
+        }
+
+        DriveDeleteSummary(
+            deletedCount = deletedCount,
+            failedCount = failedCount,
+            skippedNotFoundCount = skippedNotFoundCount,
+            lastErrorCode = lastErrorCode
+        )
     }
 
     private fun isFolderActive(accessToken: String, folderId: String): Boolean {

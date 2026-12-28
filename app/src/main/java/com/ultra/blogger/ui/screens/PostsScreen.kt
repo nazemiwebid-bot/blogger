@@ -353,7 +353,7 @@ fun PostsScreen(
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("Hapus Postingan?") },
-            text = { Text("Pilih apakah \"${post.title}\" dipindahkan ke sampah atau dihapus permanen.") },
+            text = { Text("Pilih apakah \"${post.title}\" dipindahkan ke sampah atau dihapus permanen. Gambar Google Drive di dalam postingan ini juga akan ikut diproses.") },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = {
