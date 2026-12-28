@@ -77,7 +77,6 @@ import kotlinx.coroutines.launch
 fun MainDashboardScreen(
     viewModel: BloggerViewModel,
     onCreatePost: () -> Unit,
-    onOpenAiComposer: () -> Unit = {},
     onOpenAiSettings: () -> Unit = {},
     onEditPost: (Post) -> Unit,
     onCreatePage: () -> Unit,
@@ -282,22 +281,10 @@ fun MainDashboardScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "AI Composer",
+                        text = "Asisten AI",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
-                    )
-                    NavigationDrawerItem(
-                        icon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },
-                        label = { Text("Tulis dengan AI") },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            viewModel.clearAiComposeError()
-                            onOpenAiComposer()
-                        },
-                        colors = drawerItemColors,
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
                     )
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Default.Settings, contentDescription = null) },

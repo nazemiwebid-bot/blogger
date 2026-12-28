@@ -52,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -85,6 +86,21 @@ import com.ultra.blogger.ui.viewmodel.BloggerViewModel
 import com.ultra.blogger.ui.viewmodel.EditorMode
 import com.ultra.blogger.util.HtmlFormatter
 import com.ultra.blogger.util.IntentHelper
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Switch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import com.ultra.blogger.util.AiComposerClient
+import com.ultra.blogger.util.EditorAiAction
+import com.ultra.blogger.util.EditorAiResult
+import com.ultra.blogger.util.EditorAiTools
+import com.ultra.blogger.util.ThinkingLevel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -96,12 +112,25 @@ fun EditorScreen(
     viewModel: BloggerViewModel,
     isPage: Boolean,
     onOpenHtmlEditor: () -> Unit,
+    onOpenAiSettings: () -> Unit = {},
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val editor = uiState.editor
     val snackbarHostState = remember { SnackbarHostState() }
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    var showAiDialog by remember { mutableStateOf(false) }
+    var aiSourceInput by remember { mutableStateOf("") }
+    var aiInstructionInput by remember { mutableStateOf("") }
+    var aiSelectedAction by remember { mutableStateOf(EditorAiAction.POLISH) }
+    var aiTargetLanguage by remember { mutableStateOf("Indonesia") }
+    var aiTargetTone by remember { mutableStateOf("Santai") }
+    var aiThinkingLevel by remember(uiState.aiSettings.thinkingLevel) {
+        mutableStateOf(uiState.aiSettings.resolvedThinkingLevel())
+    }
+    var aiResult by remember { mutableStateOf<EditorAiResult?>(null) }
 
     LaunchedEffect(uiState.errorMessage, uiState.infoMessage) {
         val msg = uiState.errorMessage ?: uiState.infoMessage
@@ -309,6 +338,20 @@ fun EditorScreen(
                         }
                     },
                     actions = {
+                        IconButton(
+                            onClick = {
+                                viewModel.clearAiComposeError()
+                                if (aiSourceInput.isBlank()) {
+                                    val currentText = if (isHtmlMode) editor.content else writerField.text
+                                    if (currentText.isNotBlank()) aiSourceInput = currentText
+                                }
+                                aiResult = null
+                                showAiDialog = true
+                            },
+                            enabled = !editor.isSaving
+                        ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = "Asisten AI")
+                        }
                         TextButton(
                             onClick = { saveArticle(asDraft = true) },
                             enabled = !editor.isSaving
@@ -681,6 +724,339 @@ fun EditorScreen(
             onDismiss = {
                 linkError = null
                 showLinkDialog = false
+            }
+        )
+    }
+
+    if (showAiDialog) {
+        val aiSettings = uiState.aiSettings
+        val activeModel = aiSettings.activeModel().ifBlank { AiComposerClient.DEFAULT_MODEL }
+        val isAiConfigured = aiSettings.activeApiKey().isNotBlank()
+        val existingEditorText = if (isHtmlMode) editor.content else writerField.text
+        val canRun = !uiState.isComposingAi && isAiConfigured &&
+            (aiSourceInput.trim().isNotEmpty() || aiInstructionInput.trim().isNotEmpty())
+        val canCopyPrompt = !uiState.isComposingAi &&
+            (aiSourceInput.trim().isNotEmpty() || aiInstructionInput.trim().isNotEmpty())
+
+        AlertDialog(
+            onDismissRequest = {
+                if (!uiState.isComposingAi) {
+                    showAiDialog = false
+                    viewModel.clearAiComposeError()
+                }
+            },
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Asisten AI", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = activeModel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(onClick = {
+                        showAiDialog = false
+                        onOpenAiSettings()
+                    }) {
+                        Icon(Icons.Default.Settings, contentDescription = "Pengaturan AI")
+                    }
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (!isAiConfigured) {
+                        Text(
+                            text = "API Key Gemini belum diisi. Ketuk ikon Pengaturan atau gunakan Salin Prompt.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (!uiState.aiComposeError.isNullOrBlank()) {
+                        Text(
+                            text = uiState.aiComposeError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    Text("Pilih Aksi", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        EditorAiAction.entries.forEach { action ->
+                            FilterChip(
+                                selected = aiSelectedAction == action,
+                                onClick = {
+                                    aiSelectedAction = action
+                                    aiResult = null
+                                    viewModel.clearAiComposeError()
+                                },
+                                label = { Text(action.label) },
+                                enabled = !uiState.isComposingAi
+                            )
+                        }
+                    }
+                    Text(
+                        text = aiSelectedAction.shortHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (aiSelectedAction == EditorAiAction.TRANSLATE) {
+                        Text("Bahasa Tujuan", style = MaterialTheme.typography.labelMedium)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            EditorAiTools.translateLanguages.forEach { lang ->
+                                FilterChip(
+                                    selected = aiTargetLanguage.equals(lang, ignoreCase = true),
+                                    onClick = { aiTargetLanguage = lang },
+                                    label = { Text(lang) },
+                                    enabled = !uiState.isComposingAi
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = aiTargetLanguage,
+                            onValueChange = { aiTargetLanguage = it },
+                            label = { Text("Atau tulis bahasa lain") },
+                            singleLine = true,
+                            enabled = !uiState.isComposingAi,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    if (aiSelectedAction == EditorAiAction.TONE) {
+                        Text("Nada Tulisan", style = MaterialTheme.typography.labelMedium)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            EditorAiTools.toneOptions.forEach { tone ->
+                                FilterChip(
+                                    selected = aiTargetTone == tone,
+                                    onClick = { aiTargetTone = tone },
+                                    label = { Text(tone) },
+                                    enabled = !uiState.isComposingAi
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Teks Bahan", style = MaterialTheme.typography.labelMedium)
+                        if (existingEditorText.isNotBlank()) {
+                            TextButton(
+                                onClick = { aiSourceInput = existingEditorText },
+                                enabled = !uiState.isComposingAi
+                            ) {
+                                Text("Pakai Isi Editor")
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = aiSourceInput,
+                        onValueChange = {
+                            aiSourceInput = it
+                            viewModel.clearAiComposeError()
+                        },
+                        placeholder = { Text("Tempel draf atau teks yang ingin diolah…") },
+                        minLines = 3,
+                        maxLines = 6,
+                        enabled = !uiState.isComposingAi,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    OutlinedTextField(
+                        value = aiInstructionInput,
+                        onValueChange = { aiInstructionInput = it },
+                        label = {
+                            Text(
+                                if (aiSelectedAction == EditorAiAction.CUSTOM) {
+                                    "Instruksi untuk AI"
+                                } else {
+                                    "Instruksi Tambahan (Opsional)"
+                                }
+                            )
+                        },
+                        placeholder = { Text("Contoh: pertahankan istilah teknis, maksimal 3 paragraf") },
+                        maxLines = 3,
+                        enabled = !uiState.isComposingAi,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Text("Penalaran", style = MaterialTheme.typography.labelMedium)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ThinkingLevel.entries.forEach { level ->
+                            FilterChip(
+                                selected = aiThinkingLevel == level,
+                                onClick = { aiThinkingLevel = level },
+                                label = { Text(level.label) },
+                                enabled = !uiState.isComposingAi
+                            )
+                        }
+                    }
+
+                    if (uiState.isComposingAi) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("Memproses dengan Gemini…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    aiResult?.let { res ->
+                        if (res.action.isTitleList && res.titleSuggestions.isNotEmpty()) {
+                            Text(
+                                text = "Pilih salah satu judul:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            res.titleSuggestions.forEach { suggestion ->
+                                OutlinedButton(
+                                    onClick = {
+                                        viewModel.updateEditorTitle(suggestion)
+                                        showAiDialog = false
+                                        scope.launch { snackbarHostState.showSnackbar("Judul postingan diperbarui.") }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = suggestion,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        } else if (res.htmlContent.isNotBlank()) {
+                            Text(
+                                text = "Pratinjau Hasil",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            OutlinedTextField(
+                                value = res.plainText,
+                                onValueChange = {},
+                                readOnly = true,
+                                minLines = 3,
+                                maxLines = 6,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(res.plainText))
+                                        scope.launch { snackbarHostState.showSnackbar("Hasil AI disalin.") }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Salin") }
+                                OutlinedButton(
+                                    onClick = {
+                                        val combined = if (existingEditorText.isBlank()) {
+                                            res.htmlContent
+                                        } else {
+                                            "$existingEditorText\n\n${res.htmlContent}"
+                                        }
+                                        viewModel.applyHtmlFromHtmlEditor(combined)
+                                        showAiDialog = false
+                                        scope.launch { snackbarHostState.showSnackbar("Hasil AI ditambahkan ke editor HTML.") }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Tambah") }
+                                Button(
+                                    onClick = {
+                                        viewModel.applyHtmlFromHtmlEditor(res.htmlContent)
+                                        showAiDialog = false
+                                        scope.launch { snackbarHostState.showSnackbar("Isi editor diperbarui.") }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Ganti") }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        aiResult = null
+                        viewModel.runEditorAiAction(
+                            action = aiSelectedAction,
+                            sourceText = aiSourceInput,
+                            modelId = activeModel,
+                            thinkingLevel = aiThinkingLevel,
+                            targetLanguage = aiTargetLanguage,
+                            targetTone = aiTargetTone,
+                            customInstruction = aiInstructionInput
+                        ) { res ->
+                            aiResult = res
+                        }
+                    },
+                    enabled = canRun
+                ) {
+                    Text(if (aiResult == null) "Proses AI" else "Ulangi")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            val prompt = viewModel.buildEditorAiPrompt(
+                                action = aiSelectedAction,
+                                sourceText = aiSourceInput,
+                                targetLanguage = aiTargetLanguage,
+                                targetTone = aiTargetTone,
+                                customInstruction = aiInstructionInput
+                            )
+                            clipboard.setText(AnnotatedString(prompt))
+                            scope.launch { snackbarHostState.showSnackbar("Prompt disalin ke papan klip.") }
+                        },
+                        enabled = canCopyPrompt
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Prompt")
+                    }
+                    TextButton(
+                        onClick = {
+                            showAiDialog = false
+                            viewModel.clearAiComposeError()
+                        },
+                        enabled = !uiState.isComposingAi
+                    ) {
+                        Text("Tutup")
+                    }
+                }
             }
         )
     }

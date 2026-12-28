@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
+import com.ultra.blogger.util.ThinkingLevel
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -18,60 +19,22 @@ private val Context.dataStore by preferencesDataStore(name = "blogger_studio_pre
 data class AiComposerSettings(
     val geminiApiKey: String = "",
     val geminiModel: String = "",
-    val styleSlug: String = "journalistic",
-    val outputLanguage: String = "",
-    val reasoningEnabled: Boolean = true,
-    val showSourceLinks: Boolean = true,
-    val showAiPrompt: Boolean = true,
-    // Scraping pipeline options
-    val googleTranslateEnabled: Boolean = false,
-    val localCookieEnabled: Boolean = false,
-    val localCookie: String = "",
-    val scraperApiEnabled: Boolean = false,
-    val scraperApiKey: String = "",
-    val scraperApiRenderJs: Boolean = false,
-    // Source URL Query String rules
-    val sourceQsEnabled: Boolean = false,
-    val sourceQs: String = "",
-    val sourceQsExclude: String = "",
-    val sourceQsLocalEnabled: Boolean = false,
-    val sourceQsLocalRules: String = "",
-    // Custom styles serialized as JSON array
-    val customStylesJson: String = "[]"
+    val thinkingLevel: String = ThinkingLevel.MEDIUM.apiValue
 ) {
     fun activeApiKey(): String = geminiApiKey
 
     fun activeModel(): String = geminiModel
 
+    fun resolvedThinkingLevel(): ThinkingLevel = ThinkingLevel.fromRaw(thinkingLevel)
+
     fun toBackupJson(): String {
-        val customArr = try {
-            JSONArray(customStylesJson.ifBlank { "[]" })
-        } catch (_: Exception) {
-            JSONArray()
-        }
         return JSONObject()
             .put("format", "ultra_blogger_ai_backup")
-            .put("version", 1)
+            .put("version", 2)
             .put("provider", "gemini")
             .put("geminiApiKey", geminiApiKey)
             .put("geminiModel", geminiModel)
-            .put("styleSlug", styleSlug)
-            .put("outputLanguage", outputLanguage)
-            .put("reasoningEnabled", reasoningEnabled)
-            .put("showSourceLinks", showSourceLinks)
-            .put("showAiPrompt", showAiPrompt)
-            .put("googleTranslateEnabled", googleTranslateEnabled)
-            .put("localCookieEnabled", localCookieEnabled)
-            .put("localCookie", localCookie)
-            .put("scraperApiEnabled", scraperApiEnabled)
-            .put("scraperApiKey", scraperApiKey)
-            .put("scraperApiRenderJs", scraperApiRenderJs)
-            .put("sourceQsEnabled", sourceQsEnabled)
-            .put("sourceQs", sourceQs)
-            .put("sourceQsExclude", sourceQsExclude)
-            .put("sourceQsLocalEnabled", sourceQsLocalEnabled)
-            .put("sourceQsLocalRules", sourceQsLocalRules)
-            .put("customStyles", customArr)
+            .put("thinkingLevel", resolvedThinkingLevel().apiValue)
             .toString(2)
     }
 
@@ -91,30 +54,21 @@ data class AiComposerSettings(
                 if (format.isNotBlank() && format != "ultra_blogger_ai_backup") {
                     return Result.failure(IllegalArgumentException("Format file cadangan tidak dikenali."))
                 }
-                val customJson = obj.optJSONArray("customStyles")?.toString()
-                    ?: obj.optString("customStylesJson").ifBlank { "[]" }
-                val resolvedGeminiModel = sanitizeLegacyGeminiModel(obj.optString("geminiModel").ifBlank { obj.optString("model") })
+                val resolvedGeminiModel = sanitizeLegacyGeminiModel(
+                    obj.optString("geminiModel").ifBlank { obj.optString("model") }
+                )
+                val resolvedThinking = if (obj.has("thinkingLevel")) {
+                    ThinkingLevel.fromRaw(obj.optString("thinkingLevel")).apiValue
+                } else if (obj.has("reasoningEnabled")) {
+                    ThinkingLevel.fromLegacyReasoning(obj.optBoolean("reasoningEnabled", false)).apiValue
+                } else {
+                    ThinkingLevel.MEDIUM.apiValue
+                }
                 Result.success(
                     AiComposerSettings(
                         geminiApiKey = obj.optString("geminiApiKey"),
                         geminiModel = resolvedGeminiModel,
-                        styleSlug = obj.optString("styleSlug", "journalistic").ifBlank { "journalistic" },
-                        outputLanguage = obj.optString("outputLanguage"),
-                        reasoningEnabled = obj.optBoolean("reasoningEnabled", true),
-                        showSourceLinks = obj.optBoolean("showSourceLinks", true),
-                        showAiPrompt = obj.optBoolean("showAiPrompt", true),
-                        googleTranslateEnabled = obj.optBoolean("googleTranslateEnabled", false),
-                        localCookieEnabled = obj.optBoolean("localCookieEnabled", false),
-                        localCookie = obj.optString("localCookie"),
-                        scraperApiEnabled = obj.optBoolean("scraperApiEnabled", false),
-                        scraperApiKey = obj.optString("scraperApiKey"),
-                        scraperApiRenderJs = obj.optBoolean("scraperApiRenderJs", false),
-                        sourceQsEnabled = obj.optBoolean("sourceQsEnabled", false),
-                        sourceQs = obj.optString("sourceQs"),
-                        sourceQsExclude = obj.optString("sourceQsExclude"),
-                        sourceQsLocalEnabled = obj.optBoolean("sourceQsLocalEnabled", false),
-                        sourceQsLocalRules = obj.optString("sourceQsLocalRules"),
-                        customStylesJson = customJson
+                        thinkingLevel = resolvedThinking
                     )
                 )
             } catch (e: Exception) {
@@ -144,27 +98,9 @@ class AppPreferences(private val context: Context) {
         val AI_KEY_GEMINI = stringPreferencesKey("ai_key_gemini")
         val AI_MODEL = stringPreferencesKey("ai_model")
         val AI_MODEL_GEMINI = stringPreferencesKey("ai_model_gemini")
-        val AI_STYLE_SLUG = stringPreferencesKey("ai_style_slug")
-        val AI_OUTPUT_LANGUAGE = stringPreferencesKey("ai_output_language")
-        val AI_REASONING_ENABLED = booleanPreferencesKey("ai_reasoning_enabled")
-        val AI_SHOW_SOURCE_LINKS = booleanPreferencesKey("ai_show_source_links")
-        val AI_SHOW_PROMPT = booleanPreferencesKey("ai_show_prompt")
-        val AI_GOOGLE_TRANSLATE_ENABLED = booleanPreferencesKey("ai_google_translate_enabled")
-        val AI_LOCAL_COOKIE_ENABLED = booleanPreferencesKey("ai_local_cookie_enabled")
-        val AI_LOCAL_COOKIE = stringPreferencesKey("ai_local_cookie")
-        val AI_SCRAPERAPI_ENABLED = booleanPreferencesKey("ai_scraperapi_enabled")
-        val AI_SCRAPERAPI_KEY = stringPreferencesKey("ai_scraperapi_key")
-        val AI_SCRAPERAPI_RENDER_JS = booleanPreferencesKey("ai_scraperapi_render_js")
-        val AI_SOURCE_QS_ENABLED = booleanPreferencesKey("ai_source_qs_enabled")
-        val AI_SOURCE_QS = stringPreferencesKey("ai_source_qs")
-        val AI_SOURCE_QS_EXCLUDE = stringPreferencesKey("ai_source_qs_exclude")
-        val AI_SOURCE_QS_LOCAL_ENABLED = booleanPreferencesKey("ai_source_qs_local_enabled")
-        val AI_SOURCE_QS_LOCAL_RULES = stringPreferencesKey("ai_source_qs_local_rules")
-        val AI_CUSTOM_STYLES_JSON = stringPreferencesKey("ai_custom_styles_json")
+        val AI_THINKING_LEVEL = stringPreferencesKey("ai_thinking_level")
+        private val LEGACY_AI_REASONING_ENABLED = booleanPreferencesKey("ai_reasoning_enabled")
         val AI_CACHED_MODELS_JSON = stringPreferencesKey("ai_cached_models_json")
-        val AI_DRAFT_URL_1 = stringPreferencesKey("ai_draft_url_1")
-        val AI_DRAFT_URL_2 = stringPreferencesKey("ai_draft_url_2")
-        val AI_DRAFT_URL_3 = stringPreferencesKey("ai_draft_url_3")
 
         // Kunci lama yang tidak lagi dipakai — dibersihkan saat sesi diperbarui/logout.
         private val LEGACY_LAST_ACCESS_TOKEN = stringPreferencesKey("last_access_token")
@@ -224,26 +160,18 @@ class AppPreferences(private val context: Context) {
 
     suspend fun getAiComposerSettings(): AiComposerSettings {
         val p = context.dataStore.data.firstOrNull() ?: return AiComposerSettings()
+        val savedThinking = p[AI_THINKING_LEVEL]
+        val resolvedThinking = if (!savedThinking.isNullOrBlank()) {
+            ThinkingLevel.fromRaw(savedThinking).apiValue
+        } else {
+            val legacyBool = p[LEGACY_AI_REASONING_ENABLED]
+            if (legacyBool != null) ThinkingLevel.fromLegacyReasoning(legacyBool).apiValue
+            else ThinkingLevel.MEDIUM.apiValue
+        }
         return AiComposerSettings(
             geminiApiKey = p[AI_KEY_GEMINI].orEmpty(),
             geminiModel = AiComposerSettings.sanitizeLegacyGeminiModel(p[AI_MODEL_GEMINI].orEmpty().ifBlank { p[AI_MODEL].orEmpty() }),
-            styleSlug = p[AI_STYLE_SLUG] ?: "journalistic",
-            outputLanguage = p[AI_OUTPUT_LANGUAGE].orEmpty(),
-            reasoningEnabled = p[AI_REASONING_ENABLED] ?: true,
-            showSourceLinks = p[AI_SHOW_SOURCE_LINKS] ?: true,
-            showAiPrompt = p[AI_SHOW_PROMPT] ?: true,
-            googleTranslateEnabled = p[AI_GOOGLE_TRANSLATE_ENABLED] ?: false,
-            localCookieEnabled = p[AI_LOCAL_COOKIE_ENABLED] ?: false,
-            localCookie = p[AI_LOCAL_COOKIE].orEmpty(),
-            scraperApiEnabled = p[AI_SCRAPERAPI_ENABLED] ?: false,
-            scraperApiKey = p[AI_SCRAPERAPI_KEY].orEmpty(),
-            scraperApiRenderJs = p[AI_SCRAPERAPI_RENDER_JS] ?: false,
-            sourceQsEnabled = p[AI_SOURCE_QS_ENABLED] ?: false,
-            sourceQs = p[AI_SOURCE_QS].orEmpty(),
-            sourceQsExclude = p[AI_SOURCE_QS_EXCLUDE].orEmpty(),
-            sourceQsLocalEnabled = p[AI_SOURCE_QS_LOCAL_ENABLED] ?: false,
-            sourceQsLocalRules = p[AI_SOURCE_QS_LOCAL_RULES].orEmpty(),
-            customStylesJson = p[AI_CUSTOM_STYLES_JSON].orEmpty().ifBlank { "[]" }
+            thinkingLevel = resolvedThinking
         )
     }
 
@@ -252,23 +180,8 @@ class AppPreferences(private val context: Context) {
             prefs[AI_KEY_GEMINI] = settings.geminiApiKey
             prefs[AI_MODEL] = settings.geminiModel
             prefs[AI_MODEL_GEMINI] = settings.geminiModel
-            prefs[AI_STYLE_SLUG] = settings.styleSlug
-            prefs[AI_OUTPUT_LANGUAGE] = settings.outputLanguage
-            prefs[AI_REASONING_ENABLED] = settings.reasoningEnabled
-            prefs[AI_SHOW_SOURCE_LINKS] = settings.showSourceLinks
-            prefs[AI_SHOW_PROMPT] = settings.showAiPrompt
-            prefs[AI_GOOGLE_TRANSLATE_ENABLED] = settings.googleTranslateEnabled
-            prefs[AI_LOCAL_COOKIE_ENABLED] = settings.localCookieEnabled
-            prefs[AI_LOCAL_COOKIE] = settings.localCookie
-            prefs[AI_SCRAPERAPI_ENABLED] = settings.scraperApiEnabled
-            prefs[AI_SCRAPERAPI_KEY] = settings.scraperApiKey
-            prefs[AI_SCRAPERAPI_RENDER_JS] = settings.scraperApiRenderJs
-            prefs[AI_SOURCE_QS_ENABLED] = settings.sourceQsEnabled
-            prefs[AI_SOURCE_QS] = settings.sourceQs
-            prefs[AI_SOURCE_QS_EXCLUDE] = settings.sourceQsExclude
-            prefs[AI_SOURCE_QS_LOCAL_ENABLED] = settings.sourceQsLocalEnabled
-            prefs[AI_SOURCE_QS_LOCAL_RULES] = settings.sourceQsLocalRules
-            prefs[AI_CUSTOM_STYLES_JSON] = settings.customStylesJson.ifBlank { "[]" }
+            prefs[AI_THINKING_LEVEL] = settings.resolvedThinkingLevel().apiValue
+            prefs.remove(LEGACY_AI_REASONING_ENABLED)
         }
     }
 
@@ -282,22 +195,6 @@ class AppPreferences(private val context: Context) {
         }
     }
 
-    suspend fun getAiDraftUrls(): Triple<String, String, String> {
-        val prefs = context.dataStore.data.firstOrNull()
-        return Triple(
-            prefs?.get(AI_DRAFT_URL_1).orEmpty(),
-            prefs?.get(AI_DRAFT_URL_2).orEmpty(),
-            prefs?.get(AI_DRAFT_URL_3).orEmpty()
-        )
-    }
-
-    suspend fun saveAiDraftUrls(url1: String, url2: String, url3: String) {
-        context.dataStore.edit { prefs ->
-            prefs[AI_DRAFT_URL_1] = url1
-            prefs[AI_DRAFT_URL_2] = url2
-            prefs[AI_DRAFT_URL_3] = url3
-        }
-    }
 
     suspend fun saveSelectedBlogId(blogId: String) {
         context.dataStore.edit { prefs ->
@@ -324,9 +221,6 @@ class AppPreferences(private val context: Context) {
             prefs.remove(DRAFT_IS_PAGE)
             prefs.remove(DRAFT_EDITING_ID)
             prefs.remove(DRAFT_SAVED_AT_MS)
-            prefs.remove(AI_DRAFT_URL_1)
-            prefs.remove(AI_DRAFT_URL_2)
-            prefs.remove(AI_DRAFT_URL_3)
             removeLegacyKeys(prefs)
         }
     }

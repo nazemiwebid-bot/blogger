@@ -15,9 +15,11 @@ import com.ultra.blogger.data.model.Post
 import com.ultra.blogger.data.repository.BloggerRepository
 import com.ultra.blogger.util.AiComposerClient
 import com.ultra.blogger.util.AiModelOption
-import com.ultra.blogger.util.AiNewsStyles
+import com.ultra.blogger.util.EditorAiAction
+import com.ultra.blogger.util.EditorAiResult
+import com.ultra.blogger.util.EditorAiTools
+import com.ultra.blogger.util.ThinkingLevel
 import com.ultra.blogger.util.AiWritingStyle
-import com.ultra.blogger.util.ArticleScraper
 import com.ultra.blogger.util.ScrapeOptions
 import com.ultra.blogger.util.ErrorMapper
 import com.ultra.blogger.util.HtmlFormatter
@@ -64,12 +66,6 @@ data class EditorState(
     val isUploadingImage: Boolean = false
 )
 
-data class RawHtmlDebugEntry(
-    val label: String,
-    val filename: String,
-    val html: String
-)
-
 data class BloggerUiState(
     val isAuthenticated: Boolean = false,
     val isCheckingSession: Boolean = true,
@@ -109,14 +105,7 @@ data class BloggerUiState(
     val availableAiModels: List<AiModelOption> = emptyList(),
     val isLoadingAiModels: Boolean = false,
     val aiModelStatus: String? = null,
-    val lastAiAttemptSummary: List<String> = emptyList(),
-    val lastAiWarnings: List<String> = emptyList(),
-    val lastAiPrompt: String? = null,
-    val lastAiSourceText: String? = null,
-    val lastRawHtmlEntries: List<RawHtmlDebugEntry> = emptyList(),
-    val aiDraftUrl1: String = "",
-    val aiDraftUrl2: String = "",
-    val aiDraftUrl3: String = ""
+    val lastAiPrompt: String? = null
 )
 
 class BloggerViewModel(application: Application) : AndroidViewModel(application) {
@@ -143,7 +132,6 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             val savedSortOrder = prefs.getPostSortOrder()
             val savedAiSettings = prefs.getAiComposerSettings()
             val savedCachedModels = decodeCachedModels(prefs.getCachedAiModelsJson())
-            val (savedAiUrl1, savedAiUrl2, savedAiUrl3) = prefs.getAiDraftUrls()
             if (autoLogin) {
                 // Langsung masuk ke halaman terakhir tanpa layar "Memulihkan sesi…"; token diperbarui senyap di latar belakang.
                 _uiState.update {
@@ -154,9 +142,6 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                         postSortOrder = savedSortOrder,
                         aiSettings = savedAiSettings,
                         availableAiModels = savedCachedModels,
-                        aiDraftUrl1 = savedAiUrl1,
-                        aiDraftUrl2 = savedAiUrl2,
-                        aiDraftUrl3 = savedAiUrl3,
                         isAuthenticated = true,
                         isCheckingSession = false,
                         needsSilentAuth = true,
@@ -171,9 +156,6 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                         postSortOrder = savedSortOrder,
                         aiSettings = savedAiSettings,
                         availableAiModels = savedCachedModels,
-                        aiDraftUrl1 = savedAiUrl1,
-                        aiDraftUrl2 = savedAiUrl2,
-                        aiDraftUrl3 = savedAiUrl3,
                         isAuthenticated = false,
                         isCheckingSession = false
                     )
@@ -1450,23 +1432,6 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun updateAiDraftUrls(url1: String, url2: String, url3: String) {
-        _uiState.update {
-            it.copy(
-                aiDraftUrl1 = url1,
-                aiDraftUrl2 = url2,
-                aiDraftUrl3 = url3
-            )
-        }
-        viewModelScope.launch {
-            prefs.saveAiDraftUrls(url1, url2, url3)
-        }
-    }
-
-    fun clearAiDraftUrls() {
-        updateAiDraftUrls("", "", "")
-    }
-
     fun clearAiComposeError() {
         _uiState.update { it.copy(aiComposeError = null) }
     }
@@ -1537,344 +1502,76 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun saveCustomAiStyle(existingSlug: String?, label: String, description: String, role: String, rules: String) {
-        val current = _uiState.value.aiSettings
-        val existingList = AiNewsStyles.parseCustomStyles(current.customStylesJson).toMutableList()
-        val slug = existingSlug?.takeIf { it.isNotBlank() }
-            ?: ("custom_" + System.currentTimeMillis())
-        val updatedStyle = AiWritingStyle(
-            slug = slug,
-            label = label.trim(),
-            description = description.trim().ifBlank { "Gaya tulis kustom." },
-            prompt = AiNewsStyles.buildCustomPrompt(role, rules),
-            isCustom = true,
-            role = role.trim(),
-            rules = rules.trim()
-        )
-        val idx = existingList.indexOfFirst { it.slug == slug }
-        if (idx >= 0) existingList[idx] = updatedStyle else existingList.add(updatedStyle)
-        val newJson = AiNewsStyles.serializeCustomStyles(existingList)
-        saveAiSettings(current.copy(customStylesJson = newJson))
-    }
-
-    fun deleteCustomAiStyle(slug: String) {
-        val current = _uiState.value.aiSettings
-        val filtered = AiNewsStyles.parseCustomStyles(current.customStylesJson).filterNot { it.slug == slug }
-        val newJson = AiNewsStyles.serializeCustomStyles(filtered)
-        val newDefault = if (current.styleSlug == slug) "journalistic" else current.styleSlug
-        saveAiSettings(current.copy(customStylesJson = newJson, styleSlug = newDefault))
-    }
-
-    private data class PreparedAiSource(
-        val sourceText: String,
-        val sourceCount: Int,
-        val mainImageUrl: String,
-        val mainImageCredit: String,
-        val mainImageSourceUrl: String,
-        val contentImages: List<com.ultra.blogger.util.ScrapedImageRef>,
-        val succeededUrls: List<String>,
-        val attemptSummary: List<String>,
-        val warnings: List<String>,
-        val rawHtmlEntries: List<RawHtmlDebugEntry>
-    )
-
-    private suspend fun scrapeAndPrepareAiSource(
-        sourceUrls: List<String>,
-        settings: AiComposerSettings,
-        enableImages: Boolean
-    ): PreparedAiSource? {
-        val cleanedUrls = sourceUrls.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3)
-        if (cleanedUrls.size < 2) {
-            _uiState.update {
-                it.copy(
-                    isComposingAi = false,
-                    aiComposeError = "Minimal 2 URL sumber diperlukan (Sumber 1 & Sumber 2 wajib)."
-                )
-            }
-            return null
-        }
-
-        val scrapeOpts = ScrapeOptions(
-            extractImages = enableImages,
-            googleTranslateEnabled = settings.googleTranslateEnabled,
-            localCookieEnabled = settings.localCookieEnabled,
-            localCookie = settings.localCookie,
-            scraperApiEnabled = settings.scraperApiEnabled,
-            scraperApiKey = settings.scraperApiKey,
-            scraperApiRenderJs = settings.scraperApiRenderJs,
-            sourceQsEnabled = settings.sourceQsEnabled,
-            sourceQs = settings.sourceQs,
-            sourceQsExclude = settings.sourceQsExclude,
-            sourceQsLocalEnabled = settings.sourceQsLocalEnabled,
-            sourceQsLocalRules = settings.sourceQsLocalRules
-        )
-        val scrapeRes = ArticleScraper.fetchArticles(cleanedUrls, scrapeOpts)
-        val batch = scrapeRes.getOrElse { err ->
-            _uiState.update {
-                it.copy(
-                    isComposingAi = false,
-                    aiComposeError = ErrorMapper.toUserMessage(err, "Gagal mengambil isi artikel sumber.")
-                )
-            }
-            return null
-        }
-
-        val articles = batch.articles
-        val warnings = batch.warnings.toMutableList()
-        val attemptSummary = mutableListOf<String>()
-        val rawHtmlEntries = mutableListOf<RawHtmlDebugEntry>()
-
-        // Rekam log & HTML mentah untuk SEMUA sumber (sukses maupun gagal), seperti view-scraper.php.
-        batch.sourceLogs.forEach { sl ->
-            sl.attemptLog.forEach { log ->
-                val htmlBody = log.rawHtml
-                if (!htmlBody.isNullOrBlank()) {
-                    val safeDomain = ArticleScraper.domainOf(sl.url).replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "source" }
-                    rawHtmlEntries.add(
-                        RawHtmlDebugEntry(
-                            label = "HTML Sumber ${sl.sourceNumber} (${AiComposerClient.viaLabel(log.method)})",
-                            filename = "raw_s${sl.sourceNumber}_${safeDomain}_${log.method}.html",
-                            html = htmlBody
-                        )
-                    )
-                }
-            }
-            val logDetail = if (sl.attemptLog.isEmpty()) {
-                "URL tidak valid"
-            } else {
-                sl.attemptLog.joinToString(" -> ") { log ->
-                    val status = when {
-                        !log.downloadOk -> "gagal download (${log.downloadMessage})"
-                        log.parseOk == false -> "gagal urai (${log.parseMessage})"
-                        else -> "sukses"
-                    }
-                    "${AiComposerClient.viaLabel(log.method)}: $status"
-                }
-            }
-            val outcome = if (sl.success) "sukses via ${AiComposerClient.viaLabel(sl.via)}" else "gagal semua metode"
-            attemptSummary.add("Sumber ${sl.sourceNumber} (${ArticleScraper.domainOf(sl.url)}) [$outcome]: $logDetail")
-        }
-
-        if (articles.isEmpty()) {
-            _uiState.update {
-                it.copy(
-                    isComposingAi = false,
-                    lastAiAttemptSummary = attemptSummary,
-                    lastAiWarnings = warnings,
-                    lastRawHtmlEntries = rawHtmlEntries,
-                    aiComposeError = warnings.joinToString("\n").ifBlank { "Gagal mengambil isi artikel sumber." }
-                )
-            }
-            return null
-        }
-
-        var mainImageUrl = ""
-        var mainImageCredit = ""
-        var mainImageSourceUrl = ""
-        val contentImages = mutableListOf<com.ultra.blogger.util.ScrapedImageRef>()
-        val succeededUrls = mutableListOf<String>()
-        articles.forEach { a ->
-            succeededUrls.add(a.url)
-            if (enableImages && mainImageUrl.isBlank() && a.mainImageUrl.isNotBlank()) {
-                mainImageUrl = a.mainImageUrl
-                mainImageCredit = a.mainImageCredit
-                mainImageSourceUrl = a.url
-            }
-            if (enableImages) {
-                contentImages.addAll(a.contentImages)
-            }
-        }
-        val sourceText = articles.mapIndexed { idx, a ->
-            val domain = ArticleScraper.domainOf(a.url).ifBlank { a.url }
-            val header = "=== PRIMARY SOURCE ${idx + 1} (site: ${a.url} ($domain)) ===\n\n"
-            header + a.content
-        }.joinToString("\n\n")
-
-        if (sourceText.isBlank()) {
-            _uiState.update {
-                it.copy(isComposingAi = false, aiComposeError = "Teks sumber artikel kosong.")
-            }
-            return null
-        }
-
-        val dedupedContentImages = contentImages
-            .distinctBy { ArticleScraper.normalizeImageDedupKey(it.src) }
-            .filterNot {
-                mainImageUrl.isNotBlank() &&
-                    ArticleScraper.normalizeImageDedupKey(it.src) == ArticleScraper.normalizeImageDedupKey(mainImageUrl)
-            }
-            .take(12)
-
-        return PreparedAiSource(
+    fun buildEditorAiPrompt(
+        action: EditorAiAction,
+        sourceText: String,
+        targetLanguage: String = "",
+        targetTone: String = "",
+        customInstruction: String = ""
+    ): String {
+        return EditorAiTools.buildPrompt(
+            action = action,
             sourceText = sourceText,
-            sourceCount = articles.size,
-            mainImageUrl = mainImageUrl,
-            mainImageCredit = mainImageCredit,
-            mainImageSourceUrl = mainImageSourceUrl,
-            contentImages = dedupedContentImages,
-            succeededUrls = succeededUrls,
-            attemptSummary = attemptSummary,
-            warnings = warnings,
-            rawHtmlEntries = rawHtmlEntries
+            targetLanguage = targetLanguage,
+            targetTone = targetTone,
+            customInstruction = customInstruction
         )
     }
 
-    /**
-     * Melakukan scraping URL sumber dengan alur yang sama persis seperti composeArticleWithAi,
-     * lalu merakit prompt penuh (tanpa memanggil Gemini) untuk disalin ke clipboard.
-     */
-    fun prepareCopyPromptOnly(
-        sourceUrls: List<String>,
-        styleSlug: String,
-        enableImages: Boolean = false,
-        onPromptReady: (String) -> Unit
+    fun runEditorAiAction(
+        action: EditorAiAction,
+        sourceText: String,
+        modelId: String,
+        thinkingLevel: ThinkingLevel,
+        targetLanguage: String = "",
+        targetTone: String = "",
+        customInstruction: String = "",
+        onResult: (EditorAiResult) -> Unit
     ) {
-        if (_uiState.value.isComposingAi) return
+        val cleanSource = sourceText.trim()
+        val cleanExtra = customInstruction.trim()
+        if (cleanSource.isEmpty() && cleanExtra.isEmpty()) {
+            _uiState.update { it.copy(aiComposeError = "Masukkan teks bahan atau instruksi terlebih dahulu.") }
+            return
+        }
         val settings = _uiState.value.aiSettings
-        val cleanedUrlsPrecheck = sourceUrls.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3)
-        if (cleanedUrlsPrecheck.size < 2) {
-            _uiState.update {
-                it.copy(aiComposeError = "Minimal 2 URL sumber diperlukan (Sumber 1 & Sumber 2 wajib).")
-            }
+        val apiKey = settings.activeApiKey().trim()
+        if (apiKey.isEmpty()) {
+            _uiState.update { it.copy(aiComposeError = "API Key Google Gemini belum diisi di Pengaturan AI.") }
             return
         }
+        val resolvedModel = modelId.trim().ifBlank { settings.activeModel().ifBlank { AiComposerClient.DEFAULT_MODEL } }
 
-        _uiState.update {
-            it.copy(
-                isComposingAi = true,
-                aiComposeError = null,
-                lastAiAttemptSummary = emptyList(),
-                lastAiWarnings = emptyList()
-            )
-        }
         viewModelScope.launch {
-            val prepared = scrapeAndPrepareAiSource(sourceUrls, settings, enableImages) ?: return@launch
-            val prompt = AiNewsStyles.buildPrompt(
-                articleText = prepared.sourceText,
-                styleSlug = styleSlug,
-                outputLanguage = settings.outputLanguage,
-                sourceCount = prepared.sourceCount,
-                images = prepared.contentImages,
-                customStylesJson = settings.customStylesJson
-            )
-            _uiState.update {
-                it.copy(
-                    isComposingAi = false,
-                    aiComposeError = null,
-                    lastAiAttemptSummary = prepared.attemptSummary,
-                    lastAiWarnings = prepared.warnings,
-                    lastAiPrompt = if (settings.showAiPrompt) prompt else null,
-                    lastAiSourceText = prepared.sourceText.trim(),
-                    lastRawHtmlEntries = prepared.rawHtmlEntries,
-                    infoMessage = "Prompt lengkap dari artikel sumber siap disalin."
-                )
-            }
-            onPromptReady(prompt)
-        }
-    }
-
-    fun composeArticleWithAi(
-        sourceUrls: List<String>,
-        styleSlug: String,
-        enableImages: Boolean = false,
-        reasoningEnabled: Boolean = _uiState.value.aiSettings.reasoningEnabled,
-        overrideModel: String? = null,
-        onDraftReady: () -> Unit
-    ) {
-        if (_uiState.value.isComposingAi) return
-        val settings = _uiState.value.aiSettings
-        val apiKey = settings.activeApiKey()
-        if (apiKey.isBlank()) {
-            _uiState.update {
-                it.copy(
-                    aiComposeError = "API Key Google Gemini belum diisi. Ketuk 'Atur' terlebih dahulu."
-                )
-            }
-            return
-        }
-        val cleanedUrlsPrecheck = sourceUrls.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3)
-        if (cleanedUrlsPrecheck.size < 2) {
-            _uiState.update {
-                it.copy(aiComposeError = "Minimal 2 URL sumber diperlukan (Sumber 1 & Sumber 2 wajib).")
-            }
-            return
-        }
-
-        _uiState.update {
-            it.copy(
-                isComposingAi = true,
-                aiComposeError = null,
-                lastAiAttemptSummary = emptyList(),
-                lastAiWarnings = emptyList()
-            )
-        }
-        viewModelScope.launch {
-            val prepared = scrapeAndPrepareAiSource(sourceUrls, settings, enableImages) ?: return@launch
-            val resolvedModel = overrideModel?.trim()?.takeIf { it.isNotBlank() } ?: settings.activeModel()
-            val result = AiComposerClient.rewriteArticle(
+            _uiState.update { it.copy(isComposingAi = true, aiComposeError = null) }
+            val result = AiComposerClient.runEditorAction(
                 apiKey = apiKey,
                 model = resolvedModel,
-                styleSlug = styleSlug,
-                outputLanguage = settings.outputLanguage,
-                articleText = prepared.sourceText,
-                sourceCount = prepared.sourceCount,
-                reasoningEnabled = reasoningEnabled,
-                customStylesJson = settings.customStylesJson,
-                mainImageUrl = prepared.mainImageUrl,
-                mainImageCredit = prepared.mainImageCredit,
-                mainImageSourceUrl = prepared.mainImageSourceUrl,
-                contentImages = prepared.contentImages,
-                sourceUrls = prepared.succeededUrls,
-                showSourceLinks = settings.showSourceLinks,
-                attemptSummary = prepared.attemptSummary,
-                warnings = prepared.warnings
+                action = action,
+                sourceText = cleanSource,
+                thinkingLevel = thinkingLevel,
+                targetLanguage = targetLanguage,
+                targetTone = targetTone,
+                customInstruction = cleanExtra
             )
-            result.onSuccess { composed ->
-                val newSessionId = nextSessionId()
-                prefs.saveActiveSection(0)
-                val imgNote = if (enableImages && (prepared.mainImageUrl.isNotBlank() || prepared.contentImages.isNotEmpty())) {
-                    " (gambar disisipkan)"
-                } else ""
+            result.onSuccess { res ->
                 _uiState.update {
                     it.copy(
                         isComposingAi = false,
                         aiComposeError = null,
-                        lastAiAttemptSummary = composed.attemptSummary,
-                        lastAiWarnings = composed.warnings,
-                        lastAiPrompt = if (settings.showAiPrompt) composed.usedPrompt else null,
-                        lastAiSourceText = composed.sourceCopyText,
-                        lastRawHtmlEntries = prepared.rawHtmlEntries,
-                        activeSection = 0,
-                        pendingLocalDraft = null,
-                        editor = EditorState(
-                            sessionId = newSessionId,
-                            editingId = null,
-                            title = composed.title,
-                            content = composed.htmlContent,
-                            labelsText = "",
-                            editorMode = EditorMode.HTML,
-                            isDraft = true
-                        ),
-                        infoMessage = "Draf AI siap ditinjau$imgNote."
+                        lastAiPrompt = res.usedPrompt
                     )
                 }
-                onDraftReady()
+                onResult(res)
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         isComposingAi = false,
-                        lastAiAttemptSummary = prepared.attemptSummary,
-                        lastAiWarnings = prepared.warnings,
-                        lastRawHtmlEntries = prepared.rawHtmlEntries,
-                        aiComposeError = ErrorMapper.toUserMessage(err, "Gagal membuat artikel dengan AI.")
+                        aiComposeError = err.localizedMessage ?: "Gagal memproses teks dengan Gemini."
                     )
                 }
             }
         }
-    }
-
-    fun setInfoMessage(message: String) {
-        _uiState.update { it.copy(infoMessage = message) }
     }
 
     fun clearMessages() {

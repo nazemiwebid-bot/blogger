@@ -24,7 +24,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.ultra.blogger.auth.BloggerAuthManager
-import com.ultra.blogger.ui.screens.AiComposerScreen
 import com.ultra.blogger.ui.screens.AiSettingsScreen
 import com.ultra.blogger.ui.screens.EditorScreen
 import com.ultra.blogger.ui.screens.HtmlEditorScreen
@@ -143,9 +142,6 @@ class MainActivity : ComponentActivity() {
                                         viewModel.prepareNewPostEditor()
                                         navController.navigate("editor/post")
                                     },
-                                    onOpenAiComposer = {
-                                        navController.navigate("ai_composer")
-                                    },
                                     onOpenAiSettings = {
                                         navController.navigate("ai_settings")
                                     },
@@ -177,6 +173,7 @@ class MainActivity : ComponentActivity() {
                                     viewModel = viewModel,
                                     isPage = isPage,
                                     onOpenHtmlEditor = { navController.navigate("editor_html") },
+                                    onOpenAiSettings = { navController.navigate("ai_settings") },
                                     onNavigateBack = { navController.popBackStack() }
                                 )
                             }
@@ -184,15 +181,6 @@ class MainActivity : ComponentActivity() {
                             composable("editor_html") {
                                 HtmlEditorScreen(
                                     viewModel = viewModel,
-                                    onNavigateBack = { navController.popBackStack() }
-                                )
-                            }
-
-                            composable("ai_composer") {
-                                AiComposerScreen(
-                                    viewModel = viewModel,
-                                    onOpenSettings = { navController.navigate("ai_settings") },
-                                    onEditDraft = { navController.navigate("editor/post") },
                                     onNavigateBack = { navController.popBackStack() }
                                 )
                             }

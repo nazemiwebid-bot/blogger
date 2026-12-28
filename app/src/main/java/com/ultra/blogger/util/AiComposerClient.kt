@@ -17,14 +17,12 @@ data class AiModelOption(
     val outputTokens: Int = 0
 )
 
-data class AiComposedArticle(
-    val title: String,
+data class EditorAiResult(
+    val action: EditorAiAction,
     val htmlContent: String,
-    val styleSlug: String,
-    val usedPrompt: String,
-    val sourceCopyText: String = "",
-    val attemptSummary: List<String> = emptyList(),
-    val warnings: List<String> = emptyList()
+    val plainText: String,
+    val titleSuggestions: List<String> = emptyList(),
+    val usedPrompt: String
 )
 
 object AiComposerClient {
@@ -35,14 +33,9 @@ object AiComposerClient {
     private const val MIN_BODY_CHARS = 100
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
-    private val imageMarkerRegex = Regex("""\[\[GAMBAR:(\d+)]]""", RegexOption.IGNORE_CASE)
     private val geminiVersionRegex = Regex("""gemini-(\d+)(?:\.(\d+))?""", RegexOption.IGNORE_CASE)
     private val nonTextModelRegex = Regex(
         """\b(?:tts|image|imagen|audio|video|veo|lyria|embed|embedding|live|native-audio|dialog|speech|transcribe|robotics|computer-?use|aqa|gemma|learnlm|translate|whisper|music|exp|experimental)\b""",
-        RegexOption.IGNORE_CASE
-    )
-    private val creditPrefixRegex = Regex(
-        """^(?:sumber|source|foto|photo|fotografer|photographer|credit|kredit)\s*[:\-]""",
         RegexOption.IGNORE_CASE
     )
 
@@ -58,31 +51,16 @@ object AiComposerClient {
         .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    fun viaLabel(via: String): String = when (via) {
-        "google_translate" -> "Google Translate Proxy"
-        "scraperapi" -> "ScraperAPI"
-        "scraperapi_render" -> "ScraperAPI (Render JS)"
-        else -> "Lokal"
-    }
-
-    suspend fun rewriteArticle(
+    suspend fun runEditorAction(
         apiKey: String,
         model: String,
-        styleSlug: String,
-        outputLanguage: String,
-        articleText: String,
-        sourceCount: Int = 1,
-        reasoningEnabled: Boolean = true,
-        customStylesJson: String = "[]",
-        mainImageUrl: String = "",
-        mainImageCredit: String = "",
-        mainImageSourceUrl: String = "",
-        contentImages: List<ScrapedImageRef> = emptyList(),
-        sourceUrls: List<String> = emptyList(),
-        showSourceLinks: Boolean = true,
-        attemptSummary: List<String> = emptyList(),
-        warnings: List<String> = emptyList()
-    ): Result<AiComposedArticle> = withContext(Dispatchers.IO) {
+        action: EditorAiAction,
+        sourceText: String,
+        thinkingLevel: ThinkingLevel = ThinkingLevel.MEDIUM,
+        targetLanguage: String = "",
+        targetTone: String = "",
+        customInstruction: String = ""
+    ): Result<EditorAiResult> = withContext(Dispatchers.IO) {
         try {
             val cleanKey = apiKey.trim()
             if (cleanKey.isEmpty()) {
@@ -90,38 +68,28 @@ object AiComposerClient {
                     IllegalArgumentException("API Key Google Gemini belum diisi di Pengaturan AI.")
                 )
             }
-            if (articleText.trim().isEmpty()) {
+            if (sourceText.trim().isEmpty() && customInstruction.trim().isEmpty()) {
                 return@withContext Result.failure(
-                    IllegalArgumentException("Teks artikel sumber masih kosong.")
+                    IllegalArgumentException("Masukkan teks bahan atau instruksi untuk AI terlebih dahulu.")
                 )
             }
 
             val resolvedModel = model.trim().ifBlank { DEFAULT_MODEL }
-            val prompt = AiNewsStyles.buildPrompt(
-                articleText = articleText,
-                styleSlug = styleSlug,
-                outputLanguage = outputLanguage,
-                sourceCount = sourceCount,
-                images = contentImages,
-                customStylesJson = customStylesJson
+            val prompt = EditorAiTools.buildPrompt(
+                action = action,
+                sourceText = sourceText,
+                targetLanguage = targetLanguage,
+                targetTone = targetTone,
+                customInstruction = customInstruction
             )
 
-            val rawOutput = callGemini(cleanKey, resolvedModel, prompt, reasoningEnabled = reasoningEnabled)
-
-            extractResult(
-                fullText = rawOutput,
-                styleSlug = styleSlug,
-                usedPrompt = prompt,
-                sourceCopyText = articleText.trim(),
-                mainImageUrl = mainImageUrl,
-                mainImageCredit = mainImageCredit,
-                mainImageSourceUrl = mainImageSourceUrl,
-                contentImages = contentImages,
-                sourceUrls = sourceUrls,
-                showSourceLinks = showSourceLinks,
-                attemptSummary = attemptSummary,
-                warnings = warnings
+            val rawOutput = callGemini(
+                apiKey = cleanKey,
+                model = resolvedModel,
+                prompt = prompt,
+                thinkingLevel = thinkingLevel
             )
+            extractEditorResult(action = action, fullText = rawOutput, usedPrompt = prompt)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -239,13 +207,12 @@ object AiComposerClient {
         return score
     }
 
-    private fun callGemini(apiKey: String, model: String, prompt: String, reasoningEnabled: Boolean): String {
+    private fun callGemini(apiKey: String, model: String, prompt: String, thinkingLevel: ThinkingLevel): String {
         val url = "$GEMINI_BASE/$model:generateContent"
         val major = parseGeminiMajorVersion(model) ?: 0
         val genConfig = if (major >= 3) {
-            val level = if (reasoningEnabled) "high" else "medium"
             JSONObject()
-                .put("thinkingConfig", JSONObject().put("thinkingLevel", level))
+                .put("thinkingConfig", JSONObject().put("thinkingLevel", thinkingLevel.apiValue))
                 .put("maxOutputTokens", 65536)
         } else {
             JSONObject()
@@ -355,127 +322,49 @@ object AiComposerClient {
         }
     }
 
-    private fun extractResult(
+    private fun extractEditorResult(
+        action: EditorAiAction,
         fullText: String,
-        styleSlug: String,
-        usedPrompt: String,
-        sourceCopyText: String,
-        mainImageUrl: String,
-        mainImageCredit: String,
-        mainImageSourceUrl: String,
-        contentImages: List<ScrapedImageRef>,
-        sourceUrls: List<String>,
-        showSourceLinks: Boolean,
-        attemptSummary: List<String>,
-        warnings: List<String>
-    ): Result<AiComposedArticle> {
-        val trimmed = fullText.trim()
+        usedPrompt: String
+    ): Result<EditorAiResult> {
+        val trimmed = fullText
+            .trim()
+            .replace(Regex("""^```(?:html|markdown|md)?\s*""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s*```$"""), "")
+            .trim()
         if (trimmed.isEmpty()) {
             return Result.failure(IllegalStateException("Gemini mengembalikan respons kosong."))
         }
-        val newlineIdx = trimmed.indexOf('\n')
-        val rawTitle = if (newlineIdx == -1) trimmed else trimmed.substring(0, newlineIdx)
-        val rawBody = if (newlineIdx == -1) "" else trimmed.substring(newlineIdx + 1).trim()
 
-        val compactBodyLen = rawBody.replace(Regex("""\s+"""), " ").trim().length
-        if (compactBodyLen < MIN_BODY_CHARS) {
-            return Result.failure(
-                IllegalStateException(
-                    "Isi artikel dari Gemini kosong atau terlalu pendek ($compactBodyLen karakter). Draf tidak dibuat — silakan coba lagi."
+        if (action.isTitleList) {
+            val titles = EditorAiTools.parseTitleSuggestions(trimmed)
+            if (titles.isEmpty()) {
+                return Result.failure(IllegalStateException("Gemini tidak menghasilkan daftar judul."))
+            }
+            return Result.success(
+                EditorAiResult(
+                    action = action,
+                    htmlContent = "",
+                    plainText = titles.joinToString("\n"),
+                    titleSuggestions = titles,
+                    usedPrompt = usedPrompt
                 )
             )
         }
 
-        val cleanTitle = rawTitle
-            .replace(Regex("""^#{1,6}\s*"""), "")
-            .replace(Regex("""^(?:title|judul)\s*:\s*""", RegexOption.IGNORE_CASE), "")
-            .trim(' ', '\t', '\r', '\n', '*', '_', '"')
-            .ifBlank { "Artikel Tanpa Judul" }
-
-        var html = HtmlFormatter.plainTextToHtml(rawBody)
-
-        val usedIndices = mutableSetOf<Int>()
-        html = html.replace(Regex("""<p>\s*\[\[GAMBAR:(\d+)]]\s*</p>""", RegexOption.IGNORE_CASE)) { m ->
-            val idx = m.groupValues[1].toIntOrNull() ?: return@replace ""
-            if (idx !in 1..contentImages.size || !usedIndices.add(idx)) return@replace ""
-            buildFigureHtml(contentImages[idx - 1], cleanTitle)
-        }
-        html = Regex("""<p\b[^>]*>(?:(?!</p>).)*\[\[GAMBAR:\d+]](?:(?!</p>).)*</p>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-            .replace(html) { pMatch ->
-                val block = pMatch.value
-                val figures = mutableListOf<String>()
-                val cleanedParagraph = imageMarkerRegex.replace(block) { m ->
-                    val idx = m.groupValues[1].toIntOrNull() ?: return@replace ""
-                    if (idx !in 1..contentImages.size || !usedIndices.add(idx)) return@replace ""
-                    val fig = buildFigureHtml(contentImages[idx - 1], cleanTitle)
-                    if (fig.isNotBlank()) figures.add(fig)
-                    ""
-                }.replace(Regex("""<p\b[^>]*>\s*</p>""", RegexOption.IGNORE_CASE), "").trim()
-                val figBlock = figures.joinToString("\n\n")
-                when {
-                    cleanedParagraph.isNotBlank() && figBlock.isNotBlank() -> "$cleanedParagraph\n\n$figBlock"
-                    figBlock.isNotBlank() -> figBlock
-                    else -> cleanedParagraph
-                }
-            }
-        html = imageMarkerRegex.replace(html) { m ->
-            val idx = m.groupValues[1].toIntOrNull() ?: return@replace ""
-            if (idx !in 1..contentImages.size || !usedIndices.add(idx)) return@replace ""
-            buildFigureHtml(contentImages[idx - 1], cleanTitle)
-        }
-
-        if (mainImageUrl.isNotBlank()) {
-            val hero = ScrapedImageRef(
-                src = mainImageUrl,
-                alt = cleanTitle,
-                credit = mainImageCredit,
-                sourceUrl = mainImageSourceUrl
-            )
-            html = buildFigureHtml(hero, cleanTitle) + "\n\n" + html
-        }
-
-        if (showSourceLinks && sourceUrls.isNotEmpty()) {
-            val links = sourceUrls.mapNotNull { raw ->
-                val safe = HtmlFormatter.sanitizeUrl(raw) ?: return@mapNotNull null
-                val domain = ArticleScraper.domainOf(safe).ifBlank { safe }
-                """<a href="${HtmlFormatter.escapeAttribute(safe)}" target="_blank" rel="noopener noreferrer">${HtmlFormatter.escapeHtml(domain)}</a>"""
-            }
-            if (links.isNotEmpty()) {
-                html += "\n\n<p class=\"source-attribution\">Sumber: ${links.joinToString(", ")}</p>"
-            }
+        val html = if (HtmlFormatter.containsHtmlTags(trimmed)) {
+            trimmed
+        } else {
+            HtmlFormatter.plainTextToHtml(trimmed)
         }
 
         return Result.success(
-            AiComposedArticle(
-                title = cleanTitle,
+            EditorAiResult(
+                action = action,
                 htmlContent = html,
-                styleSlug = styleSlug,
-                usedPrompt = usedPrompt,
-                sourceCopyText = sourceCopyText,
-                attemptSummary = attemptSummary,
-                warnings = warnings
+                plainText = trimmed,
+                usedPrompt = usedPrompt
             )
         )
-    }
-
-    private fun buildFigureHtml(img: ScrapedImageRef, articleTitle: String): String {
-        val safeSrc = HtmlFormatter.sanitizeUrl(img.src) ?: return ""
-        val alt = HtmlFormatter.escapeAttribute(articleTitle.ifBlank { img.alt })
-        val credit = buildSourceCredit(img.credit, img.sourceUrl)
-        val captionHtml = if (credit.isNotBlank()) {
-            "\n  <figcaption style=\"font-size:12px;color:#666;\">${HtmlFormatter.escapeHtml(credit)}</figcaption>"
-        } else ""
-        return "<figure style=\"margin:16px 0;text-align:center;\">\n" +
-            "  <img src=\"${HtmlFormatter.escapeAttribute(safeSrc)}\" alt=\"$alt\" loading=\"lazy\" style=\"max-width:100%;height:auto;border-radius:6px;\" />$captionHtml\n" +
-            "</figure>"
-    }
-
-    private fun buildSourceCredit(rawCredit: String, sourceUrl: String): String {
-        val clean = rawCredit.trim()
-        if (clean.isNotEmpty()) {
-            return if (creditPrefixRegex.containsMatchIn(clean)) clean else "Sumber gambar: $clean"
-        }
-        val domain = ArticleScraper.domainOf(sourceUrl)
-        return if (domain.isNotBlank()) "Sumber gambar: $domain" else ""
     }
 }
