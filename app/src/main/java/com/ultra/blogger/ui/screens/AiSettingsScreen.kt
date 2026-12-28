@@ -93,8 +93,6 @@ fun AiSettingsScreen(
     var reasoningEnabled by remember { mutableStateOf(currentSettings.reasoningEnabled) }
     var showSourceLinks by remember { mutableStateOf(currentSettings.showSourceLinks) }
     var showAiPrompt by remember { mutableStateOf(currentSettings.showAiPrompt) }
-    var siteInfoEnabled by remember { mutableStateOf(currentSettings.siteInfoEnabled) }
-    var siteName by remember { mutableStateOf(currentSettings.siteName) }
 
     // Pengaturan Query String URL sumber
     var sourceQsEnabled by remember { mutableStateOf(currentSettings.sourceQsEnabled) }
@@ -136,8 +134,6 @@ fun AiSettingsScreen(
             reasoningEnabled = reasoningEnabled,
             showSourceLinks = showSourceLinks,
             showAiPrompt = showAiPrompt,
-            siteInfoEnabled = siteInfoEnabled,
-            siteName = siteName.trim(),
             googleTranslateEnabled = googleTranslateEnabled,
             localCookieEnabled = localCookieEnabled,
             localCookie = localCookie.trim(),
@@ -187,8 +183,6 @@ fun AiSettingsScreen(
                 reasoningEnabled = restored.reasoningEnabled
                 showSourceLinks = restored.showSourceLinks
                 showAiPrompt = restored.showAiPrompt
-                siteInfoEnabled = restored.siteInfoEnabled
-                siteName = restored.siteName
                 googleTranslateEnabled = restored.googleTranslateEnabled
                 localCookieEnabled = restored.localCookieEnabled
                 localCookie = restored.localCookie
@@ -381,27 +375,10 @@ fun AiSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Pengaturan Artikel & Info Situs",
+                        text = "Pengaturan Artikel",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
-                    SettingsPageToggleRow(
-                        title = "Info Situs untuk AI",
-                        subtitle = "Kirim nama blog & tanggal saat ini sebagai konteks publikasi.",
-                        checked = siteInfoEnabled,
-                        onCheckedChange = { siteInfoEnabled = it }
-                    )
-                    if (siteInfoEnabled) {
-                        OutlinedTextField(
-                            value = siteName,
-                            onValueChange = { siteName = it },
-                            label = { Text("Nama Situs (opsional)") },
-                            placeholder = { Text("Kosong = pakai nama blog aktif") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    HorizontalDivider()
                     SettingsPageToggleRow(
                         title = "Tampilkan Tautan Sumber",
                         subtitle = "Tambahkan baris 'Sumber: domain.com' di akhir artikel.",

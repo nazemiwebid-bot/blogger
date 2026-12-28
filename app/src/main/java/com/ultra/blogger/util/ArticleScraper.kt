@@ -47,9 +47,18 @@ data class ScrapedArticle(
     val attemptLog: List<ScrapeAttemptLog> = emptyList()
 )
 
+data class SourceScrapeLog(
+    val sourceNumber: Int,
+    val url: String,
+    val success: Boolean,
+    val via: String = "",
+    val attemptLog: List<ScrapeAttemptLog> = emptyList()
+)
+
 data class ScrapeBatchResult(
     val articles: List<ScrapedArticle>,
-    val warnings: List<String> = emptyList()
+    val warnings: List<String> = emptyList(),
+    val sourceLogs: List<SourceScrapeLog> = emptyList()
 )
 
 object ArticleScraper {
@@ -90,7 +99,7 @@ object ArticleScraper {
     private val imgTagRegex = Regex("""<img\b[^>]*>""", RegexOption.IGNORE_CASE)
     private val figureBlockRegex = Regex("""<figure\b[^>]*>(.*?)</figure>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val jsonLdScriptRegex = Regex(
-        """<script[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script>""",
+        """<script\b[^>]*type\s*=\s*["']application/ld\+json["'][^>]*>(.*?)</script>""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
     private val figcaptionRegex = Regex("""<figcaption\b[^>]*>(.*?)</figcaption>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
@@ -103,6 +112,14 @@ object ArticleScraper {
         RegexOption.IGNORE_CASE
     )
     private val parenRegex = Regex("""\(([^()]{2,180})\)""")
+    private val ignoredBodyBlocksRegex = Regex(
+        """<(figure|figcaption|picture|advertisement)\b[^>]*>.*?</\1>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val buttonGiftParagraphRegex = Regex(
+        """<p\b[^>]*>(?:(?!</p>).)*(?:class|id)\s*=\s*["'][^"']*buttongift[^"']*["'](?:(?!</p>).)*</p>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
     private val boilerplatePhrases = setOf("scroll to continue with content")
 
     suspend fun fetchArticles(
@@ -116,36 +133,51 @@ object ArticleScraper {
                 .distinct()
                 .take(3)
 
-            if (urls.isEmpty()) {
-                return@withContext Result.failure(IllegalArgumentException("Masukkan minimal 1 URL artikel sumber."))
+            if (urls.size < 2) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("Minimal 2 URL sumber diperlukan (Sumber 1 & Sumber 2 wajib).")
+                )
             }
 
             val results = mutableListOf<ScrapedArticle>()
             val warnings = mutableListOf<String>()
+            val sourceLogs = mutableListOf<SourceScrapeLog>()
 
             for ((idx, raw) in urls.withIndex()) {
+                val sourceNum = idx + 1
                 val safeBaseUrl = HtmlFormatter.sanitizeUrl(raw)
                 if (safeBaseUrl == null || !(safeBaseUrl.startsWith("http://", true) || safeBaseUrl.startsWith("https://", true))) {
-                    warnings.add("Sumber ${idx + 1}: URL tidak valid ($raw).")
+                    warnings.add("Sumber $sourceNum: URL tidak valid ($raw).")
+                    sourceLogs.add(SourceScrapeLog(sourceNum, raw, success = false))
                     continue
                 }
                 val targetUrl = applyQueryStringRules(safeBaseUrl, options)
-                val single = extractArticleWithFallback(targetUrl, safeBaseUrl, options)
-                single.onSuccess { results.add(it) }
-                    .onFailure { err ->
-                        warnings.add("Sumber ${idx + 1} (${domainOf(safeBaseUrl)}): ${err.message ?: "gagal diambil"}")
-                    }
+                val (article, attempts, err) = extractArticleWithFallback(targetUrl, safeBaseUrl, options)
+                if (article != null) {
+                    results.add(article)
+                    sourceLogs.add(
+                        SourceScrapeLog(
+                            sourceNumber = sourceNum,
+                            url = safeBaseUrl,
+                            success = true,
+                            via = article.via,
+                            attemptLog = attempts
+                        )
+                    )
+                } else {
+                    warnings.add("Sumber $sourceNum (${domainOf(safeBaseUrl)}): ${err?.message ?: "gagal diambil"}")
+                    sourceLogs.add(
+                        SourceScrapeLog(
+                            sourceNumber = sourceNum,
+                            url = safeBaseUrl,
+                            success = false,
+                            attemptLog = attempts
+                        )
+                    )
+                }
             }
 
-            if (results.isEmpty()) {
-                Result.failure(
-                    IllegalStateException(
-                        warnings.joinToString("\n").ifBlank { "Gagal mengambil isi artikel dari URL sumber." }
-                    )
-                )
-            } else {
-                Result.success(ScrapeBatchResult(articles = results, warnings = warnings))
-            }
+            Result.success(ScrapeBatchResult(articles = results, warnings = warnings, sourceLogs = sourceLogs))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -157,7 +189,7 @@ object ArticleScraper {
         fetchUrl: String,
         originalUrl: String,
         options: ScrapeOptions
-    ): Result<ScrapedArticle> {
+    ): Triple<ScrapedArticle?, List<ScrapeAttemptLog>, Throwable?> {
         val attempts = mutableListOf<ScrapeAttemptLog>()
         var lastError: Throwable? = null
 
@@ -205,12 +237,10 @@ object ArticleScraper {
             }
 
             attempts.add(ScrapeAttemptLog(method = methodName, downloadOk = true, parseOk = true, rawHtml = html))
-            return Result.success(extracted.copy(via = methodName, attemptLog = attempts))
+            return Triple(extracted.copy(via = methodName, attemptLog = attempts), attempts, null)
         }
 
-        return Result.failure(
-            lastError ?: IllegalStateException("Semua metode scraping gagal.")
-        )
+        return Triple(null, attempts, lastError ?: IllegalStateException("Semua metode scraping gagal."))
     }
 
     private fun fetchLocal(url: String, options: ScrapeOptions): Result<String> {
@@ -298,52 +328,47 @@ object ArticleScraper {
         val host = domainOf(url).lowercase()
         if (host.isBlank()) return url
 
-        // 1. Cek aturan lokal per-domain terlebih dahulu
+        // 1. Aturan lokal per-domain (prioritas utama)
         if (options.sourceQsLocalEnabled && options.sourceQsLocalRules.isNotBlank()) {
-            options.sourceQsLocalRules.lineSequence()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && !it.startsWith("#") }
-                .forEach { line ->
-                    val parts = line.split(Regex("""\s+"""), limit = 2)
-                    if (parts.size == 2) {
-                        val ruleDomain = parts[0].trim().lowercase().removePrefix("www.")
-                        val ruleQs = parts[1].trim().removePrefix("?").removePrefix("&")
-                        if (ruleDomain.isNotEmpty() && ruleQs.isNotEmpty() && matchesDomain(host, ruleDomain)) {
-                            return appendQueryString(url, ruleQs)
-                        }
-                    }
-                }
+            val localQs = activeRuleLines(options.sourceQsLocalRules).firstNotNullOfOrNull { line ->
+                val parts = line.split(whitespaceRegex, limit = 2)
+                if (parts.size != 2) return@firstNotNullOfOrNull null
+                val ruleDomain = normalizeDomain(parts[0])
+                val ruleQs = cleanQueryString(parts[1])
+                if (ruleDomain.isNotEmpty() && ruleQs.isNotEmpty() && matchesDomain(host, ruleDomain)) ruleQs else null
+            }
+            if (localQs != null) return appendQueryString(url, localQs)
         }
 
-        // 2. Cek global query string (kecuali domain ada di daftar exclude)
+        // 2. Global query string (kecuali domain dikecualikan)
         if (options.sourceQsEnabled && options.sourceQs.isNotBlank()) {
-            val excluded = options.sourceQsExclude.lineSequence()
-                .map { it.trim().lowercase().removePrefix("www.") }
-                .filter { it.isNotEmpty() && !it.startsWith("#") }
-                .any { matchesDomain(host, it) }
-            if (!excluded) {
-                val qs = options.sourceQs.trim().removePrefix("?").removePrefix("&")
-                if (qs.isNotEmpty()) {
-                    return appendQueryString(url, qs)
-                }
+            val globalQs = cleanQueryString(options.sourceQs)
+            val isExcluded = activeRuleLines(options.sourceQsExclude).any { matchesDomain(host, normalizeDomain(it)) }
+            if (globalQs.isNotEmpty() && !isExcluded) {
+                return appendQueryString(url, globalQs)
             }
         }
         return url
     }
 
+    private fun activeRuleLines(raw: String): Sequence<String> =
+        raw.lineSequence().map(String::trim).filter { it.isNotEmpty() && !it.startsWith("#") }
+
+    private fun normalizeDomain(domain: String): String =
+        domain.trim().lowercase().removePrefix("www.")
+
+    private fun cleanQueryString(raw: String): String =
+        raw.trim().removePrefix("?").removePrefix("&")
+
     private fun appendQueryString(url: String, qs: String): String {
-        val hashIdx = url.indexOf('#')
-        val base = if (hashIdx >= 0) url.substring(0, hashIdx) else url
-        val fragment = if (hashIdx >= 0) url.substring(hashIdx) else ""
-        val sep = if (base.contains('?')) "&" else "?"
-        return base + sep + qs + fragment
+        val base = url.substringBefore('#')
+        val fragment = url.substringAfter('#', missingDelimiterValue = "")
+        val sep = if ('?' in base) "&" else "?"
+        return if (fragment.isEmpty() && '#' !in url) "$base$sep$qs" else "$base$sep$qs#$fragment"
     }
 
-    private fun matchesDomain(host: String, ruleDomain: String): Boolean {
-        val h = host.removePrefix("www.")
-        val r = ruleDomain.removePrefix("www.")
-        return h == r || h.endsWith(".$r")
-    }
+    private fun matchesDomain(host: String, ruleDomain: String): Boolean =
+        host == ruleDomain || host.endsWith(".$ruleDomain")
 
     fun domainOf(url: String): String {
         return try {
@@ -351,6 +376,27 @@ object ArticleScraper {
         } catch (_: Exception) {
             ""
         }
+    }
+
+    private fun extractBalancedArticleBlocks(html: String): List<String> {
+        val tagRegex = Regex("""<(/?)article\b[^>]*>""", RegexOption.IGNORE_CASE)
+        val blocks = mutableListOf<String>()
+        var depth = 0
+        var contentStart = -1
+        for (match in tagRegex.findAll(html)) {
+            val isClosing = match.groupValues[1] == "/"
+            if (!isClosing) {
+                if (depth == 0) contentStart = match.range.last + 1
+                depth++
+            } else if (depth > 0) {
+                depth--
+                if (depth == 0 && contentStart in 0..match.range.first) {
+                    blocks.add(html.substring(contentStart, match.range.first))
+                    contentStart = -1
+                }
+            }
+        }
+        return blocks
     }
 
     private fun extractFromHtml(url: String, rawHtml: String, extractImages: Boolean): ScrapedArticle {
@@ -373,8 +419,7 @@ object ArticleScraper {
             if (substantialParagraphs >= 3) inner else " "
         }
 
-        val bestArticleHtml = articleTagRegex.findAll(cleaned)
-            .map { it.groupValues[1] }
+        val bestArticleHtml = extractBalancedArticleBlocks(cleaned)
             .maxByOrNull { extractParagraphs(it).sumOf { p -> p.length } }
         val articleBodyHtml = if (bestArticleHtml != null && extractParagraphs(bestArticleHtml).size >= 3) {
             bestArticleHtml
@@ -388,7 +433,11 @@ object ArticleScraper {
             emptyList()
         }
 
-        val paragraphs = extractParagraphs(articleBodyHtml)
+        val bodyWithoutMediaAndPromo = buttonGiftParagraphRegex.replace(
+            ignoredBodyBlocksRegex.replace(articleBodyHtml, " "),
+            " "
+        )
+        val paragraphs = extractParagraphs(bodyWithoutMediaAndPromo)
         val content = paragraphs.joinToString("\n\n")
         return ScrapedArticle(
             url = url,
@@ -616,11 +665,18 @@ object ArticleScraper {
         return try {
             val uri = URI(url.trim())
             val host = uri.host?.lowercase().orEmpty()
-            val path = uri.path.orEmpty()
-            val file = path.substringAfterLast('/').substringBeforeLast('.').lowercase()
-            if (host.isBlank()) url.lowercase() else if (file.isBlank()) "$host|$path" else "$host|$file"
+            val rawPath = uri.path.orEmpty().trimEnd('/').lowercase()
+            if (host.isBlank()) return url.trim().lowercase()
+            val normalizedPath = if (rawPath.contains('.')) {
+                val lastSlash = rawPath.lastIndexOf('/')
+                val lastDot = rawPath.lastIndexOf('.')
+                if (lastDot > lastSlash) rawPath.substring(0, lastDot) else rawPath
+            } else {
+                rawPath
+            }
+            if (normalizedPath.isBlank()) "$host|$rawPath" else "$host|$normalizedPath"
         } catch (_: Exception) {
-            url.lowercase()
+            url.trim().lowercase()
         }
     }
 
@@ -650,7 +706,6 @@ object ArticleScraper {
     private fun decodeEntities(input: String): String {
         val named = input
             .replace("&nbsp;", " ")
-            .replace("&amp;", "&")
             .replace("&lt;", "<")
             .replace("&gt;", ">")
             .replace("&quot;", "\"")
@@ -663,7 +718,7 @@ object ArticleScraper {
             .replace("&mdash;", "—")
             .replace("&ndash;", "–")
             .replace("&hellip;", "…")
-        return numericEntityRegex.replace(named) { match ->
+        val numericDecoded = numericEntityRegex.replace(named) { match ->
             val raw = match.groupValues[1]
             val codePoint = if (raw.startsWith("x", ignoreCase = true)) {
                 raw.substring(1).toIntOrNull(16)
@@ -676,5 +731,6 @@ object ArticleScraper {
                 match.value
             }
         }
+        return numericDecoded.replace("&amp;", "&")
     }
 }

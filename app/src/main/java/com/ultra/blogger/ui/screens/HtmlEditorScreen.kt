@@ -87,8 +87,10 @@ fun HtmlEditorScreen(
         }
     }
 
-    val initialHtml = remember(editor.sessionId) { editor.content }
-    var htmlField by remember(editor.sessionId) {
+    val initialHtml = remember(editor.sessionId, editor.pendingHtmlContent) {
+        editor.pendingHtmlContent ?: editor.content
+    }
+    var htmlField by remember(editor.sessionId, editor.pendingHtmlContent) {
         mutableStateOf(TextFieldValue(initialHtml, TextRange(initialHtml.length)))
     }
     var htmlWordWrap by remember { mutableStateOf(true) }
@@ -103,6 +105,7 @@ fun HtmlEditorScreen(
     var showLinkDialog by remember { mutableStateOf(false) }
     var linkUrlInput by remember { mutableStateOf("") }
     var linkTextInput by remember { mutableStateOf("") }
+    var linkError by remember { mutableStateOf<String?>(null) }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -168,6 +171,7 @@ fun HtmlEditorScreen(
         if (hasChanges) {
             showDiscardDialog = true
         } else {
+            viewModel.discardPendingHtmlEditor()
             onNavigateBack()
         }
     }
@@ -392,6 +396,7 @@ fun HtmlEditorScreen(
             dismissButton = {
                 TextButton(onClick = {
                     showDiscardDialog = false
+                    viewModel.discardPendingHtmlEditor()
                     onNavigateBack()
                 }) { Text("Buang") }
             }
@@ -419,13 +424,13 @@ fun HtmlEditorScreen(
                     val escapedUrl = HtmlFormatter.escapeAttribute(safeUrl)
                     val escapedAlt = HtmlFormatter.escapeAttribute(imageAltInput.trim())
                     insertAtCursor("<img src=\"$escapedUrl\" alt=\"$escapedAlt\" style=\"max-width:100%;\" />\n")
+                    imageUrlInput = ""
+                    imageAltInput = ""
+                    imageUploadError = null
+                    showImageDialog = false
                 } else if (imageUrlInput.isNotBlank()) {
-                    viewModel.setError("URL gambar tidak valid. Gunakan awalan https:// atau http://.")
+                    imageUploadError = "URL gambar tidak valid. Gunakan awalan https:// atau http://."
                 }
-                imageUrlInput = ""
-                imageAltInput = ""
-                imageUploadError = null
-                showImageDialog = false
             },
             onDismiss = {
                 imageUploadError = null
@@ -438,22 +443,30 @@ fun HtmlEditorScreen(
         InsertLinkDialog(
             linkText = linkTextInput,
             linkUrl = linkUrlInput,
+            errorMessage = linkError,
             onTextChange = { linkTextInput = it },
-            onUrlChange = { linkUrlInput = it },
+            onUrlChange = {
+                linkError = null
+                linkUrlInput = it
+            },
             onConfirm = {
                 val safeUrl = HtmlFormatter.sanitizeUrl(linkUrlInput)
                 if (safeUrl != null) {
                     val escapedUrl = HtmlFormatter.escapeAttribute(safeUrl)
                     val escapedLabel = HtmlFormatter.escapeHtml(linkTextInput.ifBlank { safeUrl }.trim())
                     insertAtCursor("<a href=\"$escapedUrl\" target=\"_blank\" rel=\"noopener noreferrer\">$escapedLabel</a>")
+                    linkTextInput = ""
+                    linkUrlInput = ""
+                    linkError = null
+                    showLinkDialog = false
                 } else if (linkUrlInput.isNotBlank()) {
-                    viewModel.setError("URL tautan tidak valid. Gunakan awalan https:// atau http://.")
+                    linkError = "URL tautan tidak valid. Gunakan awalan https:// atau http://."
                 }
-                linkTextInput = ""
-                linkUrlInput = ""
-                showLinkDialog = false
             },
-            onDismiss = { showLinkDialog = false }
+            onDismiss = {
+                linkError = null
+                showLinkDialog = false
+            }
         )
     }
 }

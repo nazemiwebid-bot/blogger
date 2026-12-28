@@ -195,6 +195,7 @@ fun InsertImageDialog(
 fun InsertLinkDialog(
     linkText: String,
     linkUrl: String,
+    errorMessage: String? = null,
     onTextChange: (String) -> Unit,
     onUrlChange: (String) -> Unit,
     onConfirm: () -> Unit,
@@ -205,6 +206,13 @@ fun InsertLinkDialog(
         title = { Text(stringResource(R.string.dialog_insert_link_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 OutlinedTextField(
                     value = linkText,
                     onValueChange = onTextChange,
@@ -234,6 +242,7 @@ fun InsertLinkDialog(
 fun ItemActionsMenu(
     hasUrl: Boolean,
     isDraft: Boolean,
+    isScheduled: Boolean = false,
     onOpenExternal: () -> Unit,
     onShare: () -> Unit,
     onEdit: () -> Unit,
@@ -302,7 +311,7 @@ fun ItemActionsMenu(
                     onEdit()
                 }
             )
-            if (isDraft) {
+            if (isDraft || isScheduled) {
                 DropdownMenuItem(
                     text = { Text("Publikasikan") },
                     leadingIcon = { Icon(Icons.Default.Publish, contentDescription = null) },
@@ -311,7 +320,8 @@ fun ItemActionsMenu(
                         onPublish()
                     }
                 )
-            } else {
+            }
+            if (!isDraft) {
                 DropdownMenuItem(
                     text = { Text("Jadikan Draf") },
                     leadingIcon = { Icon(Icons.Default.Unpublished, contentDescription = null) },

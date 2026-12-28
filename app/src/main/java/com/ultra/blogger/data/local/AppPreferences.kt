@@ -23,8 +23,6 @@ data class AiComposerSettings(
     val reasoningEnabled: Boolean = true,
     val showSourceLinks: Boolean = true,
     val showAiPrompt: Boolean = true,
-    val siteInfoEnabled: Boolean = true,
-    val siteName: String = "",
     // Scraping pipeline options
     val googleTranslateEnabled: Boolean = false,
     val localCookieEnabled: Boolean = false,
@@ -62,8 +60,6 @@ data class AiComposerSettings(
             .put("reasoningEnabled", reasoningEnabled)
             .put("showSourceLinks", showSourceLinks)
             .put("showAiPrompt", showAiPrompt)
-            .put("siteInfoEnabled", siteInfoEnabled)
-            .put("siteName", siteName)
             .put("googleTranslateEnabled", googleTranslateEnabled)
             .put("localCookieEnabled", localCookieEnabled)
             .put("localCookie", localCookie)
@@ -107,8 +103,6 @@ data class AiComposerSettings(
                         reasoningEnabled = obj.optBoolean("reasoningEnabled", true),
                         showSourceLinks = obj.optBoolean("showSourceLinks", true),
                         showAiPrompt = obj.optBoolean("showAiPrompt", true),
-                        siteInfoEnabled = obj.optBoolean("siteInfoEnabled", true),
-                        siteName = obj.optString("siteName"),
                         googleTranslateEnabled = obj.optBoolean("googleTranslateEnabled", false),
                         localCookieEnabled = obj.optBoolean("localCookieEnabled", false),
                         localCookie = obj.optString("localCookie"),
@@ -155,8 +149,6 @@ class AppPreferences(private val context: Context) {
         val AI_REASONING_ENABLED = booleanPreferencesKey("ai_reasoning_enabled")
         val AI_SHOW_SOURCE_LINKS = booleanPreferencesKey("ai_show_source_links")
         val AI_SHOW_PROMPT = booleanPreferencesKey("ai_show_prompt")
-        val AI_SITE_INFO_ENABLED = booleanPreferencesKey("ai_site_info_enabled")
-        val AI_SITE_NAME = stringPreferencesKey("ai_site_name")
         val AI_GOOGLE_TRANSLATE_ENABLED = booleanPreferencesKey("ai_google_translate_enabled")
         val AI_LOCAL_COOKIE_ENABLED = booleanPreferencesKey("ai_local_cookie_enabled")
         val AI_LOCAL_COOKIE = stringPreferencesKey("ai_local_cookie")
@@ -169,6 +161,7 @@ class AppPreferences(private val context: Context) {
         val AI_SOURCE_QS_LOCAL_ENABLED = booleanPreferencesKey("ai_source_qs_local_enabled")
         val AI_SOURCE_QS_LOCAL_RULES = stringPreferencesKey("ai_source_qs_local_rules")
         val AI_CUSTOM_STYLES_JSON = stringPreferencesKey("ai_custom_styles_json")
+        val AI_CACHED_MODELS_JSON = stringPreferencesKey("ai_cached_models_json")
 
         // Kunci lama yang tidak lagi dipakai — dibersihkan saat sesi diperbarui/logout.
         private val LEGACY_LAST_ACCESS_TOKEN = stringPreferencesKey("last_access_token")
@@ -236,8 +229,6 @@ class AppPreferences(private val context: Context) {
             reasoningEnabled = p[AI_REASONING_ENABLED] ?: true,
             showSourceLinks = p[AI_SHOW_SOURCE_LINKS] ?: true,
             showAiPrompt = p[AI_SHOW_PROMPT] ?: true,
-            siteInfoEnabled = p[AI_SITE_INFO_ENABLED] ?: true,
-            siteName = p[AI_SITE_NAME].orEmpty(),
             googleTranslateEnabled = p[AI_GOOGLE_TRANSLATE_ENABLED] ?: false,
             localCookieEnabled = p[AI_LOCAL_COOKIE_ENABLED] ?: false,
             localCookie = p[AI_LOCAL_COOKIE].orEmpty(),
@@ -263,8 +254,6 @@ class AppPreferences(private val context: Context) {
             prefs[AI_REASONING_ENABLED] = settings.reasoningEnabled
             prefs[AI_SHOW_SOURCE_LINKS] = settings.showSourceLinks
             prefs[AI_SHOW_PROMPT] = settings.showAiPrompt
-            prefs[AI_SITE_INFO_ENABLED] = settings.siteInfoEnabled
-            prefs[AI_SITE_NAME] = settings.siteName
             prefs[AI_GOOGLE_TRANSLATE_ENABLED] = settings.googleTranslateEnabled
             prefs[AI_LOCAL_COOKIE_ENABLED] = settings.localCookieEnabled
             prefs[AI_LOCAL_COOKIE] = settings.localCookie
@@ -277,6 +266,16 @@ class AppPreferences(private val context: Context) {
             prefs[AI_SOURCE_QS_LOCAL_ENABLED] = settings.sourceQsLocalEnabled
             prefs[AI_SOURCE_QS_LOCAL_RULES] = settings.sourceQsLocalRules
             prefs[AI_CUSTOM_STYLES_JSON] = settings.customStylesJson.ifBlank { "[]" }
+        }
+    }
+
+    suspend fun getCachedAiModelsJson(): String {
+        return context.dataStore.data.firstOrNull()?.get(AI_CACHED_MODELS_JSON).orEmpty()
+    }
+
+    suspend fun saveCachedAiModelsJson(json: String) {
+        context.dataStore.edit { prefs ->
+            prefs[AI_CACHED_MODELS_JSON] = json
         }
     }
 
@@ -296,8 +295,15 @@ class AppPreferences(private val context: Context) {
     suspend fun clearSession() {
         context.dataStore.edit { prefs ->
             prefs[AUTO_LOGIN_ENABLED] = false
+            prefs.remove(SELECTED_BLOG_ID)
             prefs.remove(DRIVE_MEDIA_FOLDER_ID)
             prefs.remove(ACTIVE_SECTION)
+            prefs.remove(DRAFT_TITLE)
+            prefs.remove(DRAFT_CONTENT)
+            prefs.remove(DRAFT_LABELS)
+            prefs.remove(DRAFT_IS_PAGE)
+            prefs.remove(DRAFT_EDITING_ID)
+            prefs.remove(DRAFT_SAVED_AT_MS)
             removeLegacyKeys(prefs)
         }
     }

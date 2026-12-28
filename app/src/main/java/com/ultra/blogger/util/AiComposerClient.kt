@@ -48,8 +48,14 @@ object AiComposerClient {
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    private val modelsClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
         .build()
 
     fun viaLabel(via: String): String = when (via) {
@@ -67,8 +73,6 @@ object AiComposerClient {
         articleText: String,
         sourceCount: Int = 1,
         reasoningEnabled: Boolean = true,
-        siteInfoEnabled: Boolean = true,
-        siteName: String = "",
         customStylesJson: String = "[]",
         mainImageUrl: String = "",
         mainImageCredit: String = "",
@@ -99,8 +103,6 @@ object AiComposerClient {
                 outputLanguage = outputLanguage,
                 sourceCount = sourceCount,
                 images = contentImages,
-                siteInfoEnabled = siteInfoEnabled,
-                siteName = siteName,
                 customStylesJson = customStylesJson
             )
 
@@ -236,12 +238,12 @@ object AiComposerClient {
         val genConfig = if (reasoningEnabled && major >= 3) {
             JSONObject()
                 .put("thinkingConfig", JSONObject().put("thinkingLevel", "high"))
-                .put("maxOutputTokens", 32768)
+                .put("maxOutputTokens", 65536)
         } else {
             JSONObject()
                 .put("temperature", 0.75)
                 .put("topP", 0.95)
-                .put("maxOutputTokens", 32768)
+                .put("maxOutputTokens", 65536)
         }
 
         val body = JSONObject()
@@ -255,6 +257,7 @@ object AiComposerClient {
                 )
             )
             .put("generationConfig", genConfig)
+            .put("safetySettings", geminiSafetySettings())
             .toString()
 
         val raw = postJson(
@@ -276,15 +279,31 @@ object AiComposerClient {
             ?: error("Respons Gemini tidak berisi teks (finishReason: ${finishReason.ifBlank { "unknown" }}).")
         val sb = StringBuilder()
         for (i in 0 until parts.length()) {
-            sb.append(parts.optJSONObject(i)?.optString("text").orEmpty())
+            val part = parts.optJSONObject(i) ?: continue
+            if (part.optBoolean("thought", false)) continue
+            sb.append(part.optString("text").orEmpty())
         }
         return sb.toString().trim().ifBlank {
             error("Respons Gemini kosong.")
         }
     }
 
+    private fun geminiSafetySettings(): JSONArray {
+        val categories = listOf(
+            "HARM_CATEGORY_HARASSMENT",
+            "HARM_CATEGORY_HATE_SPEECH",
+            "HARM_CATEGORY_SEXUALLY_EXPLICIT",
+            "HARM_CATEGORY_DANGEROUS_CONTENT"
+        )
+        return JSONArray().apply {
+            categories.forEach { cat ->
+                put(JSONObject().put("category", cat).put("threshold", "BLOCK_NONE"))
+            }
+        }
+    }
+
     private fun executeGetJson(request: Request, label: String): String {
-        return client.newCall(request).execute().use { response ->
+        return modelsClient.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 val apiMsg = try {
@@ -363,6 +382,24 @@ object AiComposerClient {
             if (idx !in 1..contentImages.size || !usedIndices.add(idx)) return@replace ""
             buildFigureHtml(contentImages[idx - 1], cleanTitle)
         }
+        html = Regex("""<p\b[^>]*>(?:(?!</p>).)*\[\[GAMBAR:\d+]](?:(?!</p>).)*</p>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .replace(html) { pMatch ->
+                val block = pMatch.value
+                val figures = mutableListOf<String>()
+                val cleanedParagraph = imageMarkerRegex.replace(block) { m ->
+                    val idx = m.groupValues[1].toIntOrNull() ?: return@replace ""
+                    if (idx !in 1..contentImages.size || !usedIndices.add(idx)) return@replace ""
+                    val fig = buildFigureHtml(contentImages[idx - 1], cleanTitle)
+                    if (fig.isNotBlank()) figures.add(fig)
+                    ""
+                }.replace(Regex("""<p\b[^>]*>\s*</p>""", RegexOption.IGNORE_CASE), "").trim()
+                val figBlock = figures.joinToString("\n\n")
+                when {
+                    cleanedParagraph.isNotBlank() && figBlock.isNotBlank() -> "$cleanedParagraph\n\n$figBlock"
+                    figBlock.isNotBlank() -> figBlock
+                    else -> cleanedParagraph
+                }
+            }
         html = imageMarkerRegex.replace(html) { m ->
             val idx = m.groupValues[1].toIntOrNull() ?: return@replace ""
             if (idx !in 1..contentImages.size || !usedIndices.add(idx)) return@replace ""

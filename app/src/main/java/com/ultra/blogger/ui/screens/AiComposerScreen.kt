@@ -89,6 +89,7 @@ fun AiComposerScreen(
     var url1 by remember { mutableStateOf("") }
     var url2 by remember { mutableStateOf("") }
     var url3 by remember { mutableStateOf("") }
+    var selectedModelId by remember(settings.geminiModel) { mutableStateOf(activeModel) }
     var selectedStyleSlug by remember(settings.styleSlug) { mutableStateOf(settings.styleSlug) }
     var enableImages by remember { mutableStateOf(false) } // Default nonaktif sesuai plugin
     var reasoningEnabled by remember(settings.reasoningEnabled) { mutableStateOf(settings.reasoningEnabled) }
@@ -103,10 +104,12 @@ fun AiComposerScreen(
 
     val activeSourceCount = listOf(url1, url2, url3).count { it.trim().isNotEmpty() }
 
+    var pendingRawHtml by remember { mutableStateOf<String?>(null) }
     val saveRawHtmlLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/html")
     ) { uri ->
-        val html = uiState.lastRawHtmlDebug ?: return@rememberLauncherForActivityResult
+        val html = pendingRawHtml ?: return@rememberLauncherForActivityResult
+        pendingRawHtml = null
         if (uri == null) return@rememberLauncherForActivityResult
         try {
             context.contentResolver.openOutputStream(uri)?.use { out ->
@@ -146,7 +149,7 @@ fun AiComposerScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Google Gemini • $activeModel",
+                            text = "Google Gemini • $selectedModelId",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -247,14 +250,27 @@ fun AiComposerScreen(
                         }
 
                         if (!uiState.lastAiPrompt.isNullOrBlank()) {
-                            TextButton(onClick = { showPromptDetail = !showPromptDetail }) {
-                                Icon(
-                                    imageVector = if (showPromptDetail) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(if (showPromptDetail) "Sembunyikan Prompt AI" else "Lihat Prompt AI")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                TextButton(onClick = { showPromptDetail = !showPromptDetail }) {
+                                    Icon(
+                                        imageVector = if (showPromptDetail) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(if (showPromptDetail) "Sembunyikan Prompt AI" else "Lihat Prompt AI")
+                                }
+                                TextButton(onClick = {
+                                    clipboard.setText(AnnotatedString(uiState.lastAiPrompt.orEmpty()))
+                                    scope.launch { snackbarHostState.showSnackbar("Prompt AI disalin ke clipboard.") }
+                                }) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Salin Prompt")
+                                }
                             }
                             if (showPromptDetail) {
                                 Surface(
@@ -327,15 +343,16 @@ fun AiComposerScreen(
                             uiState.lastAiWarnings.forEach { warn ->
                                 Text(warn, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             }
-                            if (!uiState.lastRawHtmlDebug.isNullOrBlank()) {
+                            uiState.lastRawHtmlEntries.forEach { entry ->
                                 OutlinedButton(
                                     onClick = {
-                                        saveRawHtmlLauncher.launch(uiState.lastRawHtmlFilename ?: "source_raw.html")
+                                        pendingRawHtml = entry.html
+                                        saveRawHtmlLauncher.launch(entry.filename)
                                     }
                                 ) {
                                     Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Unduh HTML Mentah")
+                                    Text("Unduh ${entry.label}")
                                 }
                             }
                         }
@@ -373,7 +390,7 @@ fun AiComposerScreen(
                     OutlinedTextField(
                         value = url2,
                         onValueChange = { url2 = it; viewModel.clearAiComposeError() },
-                        label = { Text("Sumber 2 — Pendukung (Opsional)") },
+                        label = { Text("Sumber 2 — Pendukung (Wajib)") },
                         placeholder = { Text("https://kompas.com/read/...") },
                         singleLine = true,
                         enabled = !uiState.isComposingAi,
@@ -389,10 +406,42 @@ fun AiComposerScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(
-                        text = "Sumber aktif: $activeSourceCount / 3",
+                        text = if (activeSourceCount < 2) "Minimal 2 sumber diperlukan (Sumber 1 & 2 wajib)." else "$activeSourceCount sumber aktif.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (activeSourceCount < 2) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                     )
+
+                    if (isConfigured) {
+                        Text(
+                            text = "Model AI (Per Proses)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        val modelChoices = uiState.availableAiModels
+                        if (modelChoices.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                modelChoices.forEach { m ->
+                                    FilterChip(
+                                        selected = selectedModelId == m.id,
+                                        onClick = { selectedModelId = m.id },
+                                        enabled = !uiState.isComposingAi,
+                                        label = { Text(m.name) }
+                                    )
+                                }
+                            }
+                        } else {
+                            Text(
+                                text = "Aktif: $selectedModelId (muat daftar model di Pengaturan AI untuk mengganti per proses).",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
 
@@ -498,6 +547,7 @@ fun AiComposerScreen(
                         styleSlug = selectedStyleSlug,
                         enableImages = enableImages,
                         reasoningEnabled = reasoningEnabled,
+                        overrideModel = selectedModelId,
                         onDraftReady = {
                             hasCreatedDraft = true
                             showPromptDetail = false
@@ -505,7 +555,7 @@ fun AiComposerScreen(
                         }
                     )
                 },
-                enabled = !uiState.isComposingAi && isConfigured && activeSourceCount > 0,
+                enabled = !uiState.isComposingAi && isConfigured && url1.trim().isNotEmpty() && url2.trim().isNotEmpty(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
@@ -527,31 +577,34 @@ fun AiComposerScreen(
 
             OutlinedButton(
                 onClick = {
-                    val sampleText = listOf(url1, url2, url3).map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
-                    if (sampleText.isBlank()) {
-                        scope.launch { snackbarHostState.showSnackbar("Isi minimal 1 URL sumber terlebih dahulu.") }
-                    } else {
-                        val prompt = AiNewsStyles.buildPrompt(
-                            articleText = sampleText,
-                            styleSlug = selectedStyleSlug,
-                            outputLanguage = settings.outputLanguage,
-                            sourceCount = activeSourceCount.coerceAtLeast(1),
-                            siteInfoEnabled = settings.siteInfoEnabled,
-                            siteName = settings.siteName.ifBlank { uiState.selectedBlog?.name.orEmpty() },
-                            customStylesJson = settings.customStylesJson
-                        )
-                        clipboard.setText(AnnotatedString(prompt))
-                        scope.launch {
-                            snackbarHostState.showSnackbar("Prompt manual disalin ke clipboard.")
+                    viewModel.prepareCopyPromptOnly(
+                        sourceUrls = listOf(url1, url2, url3),
+                        styleSlug = selectedStyleSlug,
+                        enableImages = enableImages,
+                        onPromptReady = { prompt ->
+                            clipboard.setText(AnnotatedString(prompt))
+                            showLogDetail = true
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Prompt lengkap hasil scraping disalin ke clipboard.")
+                            }
                         }
-                    }
+                    )
                 },
-                enabled = !uiState.isComposingAi,
+                enabled = !uiState.isComposingAi && url1.trim().isNotEmpty() && url2.trim().isNotEmpty(),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Salin Prompt Manual (Tanpa API Key)")
+                if (uiState.isComposingAi) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Mengambil isi artikel sumber…")
+                } else {
+                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Salin Prompt Manual (Tanpa API Key)")
+                }
             }
 
             Spacer(modifier = Modifier.height(16.dp))

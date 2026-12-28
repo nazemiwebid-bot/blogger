@@ -127,12 +127,13 @@ class BloggerRepository {
         } else {
             val targetId = requireNotNull(postId)
             val updated = api.updatePost(blogId = blogId, postId = targetId, post = request)
+            val statusUpper = updated.status?.uppercase()
             when {
                 !asDraft && !scheduledPublishIso.isNullOrBlank() ->
                     api.publishPost(blogId = blogId, postId = targetId, publishDate = scheduledPublishIso)
-                !asDraft && updated.status == "DRAFT" ->
+                !asDraft && (statusUpper == "DRAFT" || statusUpper == "SCHEDULED") ->
                     api.publishPost(blogId = blogId, postId = targetId)
-                asDraft && updated.status == "LIVE" ->
+                asDraft && (statusUpper == "LIVE" || statusUpper == "SCHEDULED") ->
                     api.revertPost(blogId = blogId, postId = targetId)
                 else -> updated
             }

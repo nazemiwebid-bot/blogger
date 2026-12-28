@@ -283,6 +283,7 @@ fun PostsScreen(
                             ItemActionsMenu(
                                 hasUrl = !post.url.isNullOrBlank(),
                                 isDraft = post.status == "DRAFT",
+                                isScheduled = post.status == "SCHEDULED",
                                 onOpenExternal = { onOpenPostExternal(post) },
                                 onShare = { onSharePost(post) },
                                 onEdit = { onEditPost(post) },

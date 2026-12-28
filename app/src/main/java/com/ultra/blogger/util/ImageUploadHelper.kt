@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,8 +29,10 @@ object ImageUploadHelper {
     private const val MEDIA_FOLDER_NAME = "Ultra Blogger Media"
     private const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
     private const val MAX_RAW_BYTES = 10 * 1024 * 1024 // 10 MB
-    private const val MAX_DIMENSION_PX = 2048
-    private const val JPEG_QUALITY = 85
+    private const val LOSSLESS_THRESHOLD_BYTES = 1 * 1024 * 1024L // 1 MB
+    private const val MAX_SHORT_SIDE_PX = 1080
+    private const val MAX_LONG_SIDE_PX = 1920
+    private const val WEBP_QUALITY = 90
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val client = OkHttpClient.Builder()
@@ -278,42 +281,68 @@ object ImageUploadHelper {
             error("Gagal membaca file gambar dari galeri.")
         }
 
-        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        val origW = bounds.outWidth
+        val origH = bounds.outHeight
+        if (origW <= 0 || origH <= 0) {
             val fallback = readBytesWithLimit(context, uri, MAX_RAW_BYTES)
             return Triple(fallback, mimeType, extensionFromMime(mimeType))
         }
 
+        val (targetW, targetH) = computeTargetSize(origW, origH)
         var sampleSize = 1
-        while (maxSide / sampleSize > MAX_DIMENSION_PX) {
+        while ((origW / (sampleSize * 2)) >= targetW && (origH / (sampleSize * 2)) >= targetH) {
             sampleSize *= 2
         }
 
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+        val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
             BitmapFactory.decodeStream(stream, null, decodeOpts)
         } ?: error("Gagal memproses file gambar.")
 
+        val finalBitmap = if (decoded.width > targetW || decoded.height > targetH) {
+            Bitmap.createScaledBitmap(decoded, targetW, targetH, true).also {
+                if (it !== decoded) decoded.recycle()
+            }
+        } else {
+            decoded
+        }
+
+        val rawSizeBytes = queryFileSizeBytes(context, uri)
+        val useLossless = rawSizeBytes in 1L until LOSSLESS_THRESHOLD_BYTES
+
         return try {
             val out = ByteArrayOutputStream()
-            val isPng = mimeType.contains("png", ignoreCase = true)
-            if (isPng) {
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-                val compressed = out.toByteArray()
-                if (compressed.size <= MAX_RAW_BYTES) {
-                    Triple(compressed, "image/png", "png")
-                } else {
-                    out.reset()
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-                    Triple(out.toByteArray(), "image/jpeg", "jpg")
-                }
+            @Suppress("DEPRECATION")
+            val webpFormat = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                if (useLossless) Bitmap.CompressFormat.WEBP_LOSSLESS else Bitmap.CompressFormat.WEBP_LOSSY
             } else {
-                bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-                Triple(out.toByteArray(), "image/jpeg", "jpg")
+                Bitmap.CompressFormat.WEBP
             }
+            val quality = if (useLossless) 100 else WEBP_QUALITY
+            finalBitmap.compress(webpFormat, quality, out)
+            Triple(out.toByteArray(), "image/webp", "webp")
         } finally {
-            bitmap.recycle()
+            finalBitmap.recycle()
         }
+    }
+
+    /**
+     * Menghitung ukuran target proporsional setara 1080p tanpa memperbesar gambar kecil:
+     * - 16:9 -> 1920x1080, 9:16 -> 1080x1920
+     * - 1:1  -> 1080x1080
+     * - 4:3  -> 1440x1080, 3:4  -> 1080x1440
+     */
+    private fun computeTargetSize(width: Int, height: Int): Pair<Int, Int> {
+        val shortSide = minOf(width, height)
+        val longSide = maxOf(width, height)
+        val scale = minOf(
+            MAX_SHORT_SIDE_PX.toDouble() / shortSide.toDouble(),
+            MAX_LONG_SIDE_PX.toDouble() / longSide.toDouble(),
+            1.0
+        )
+        val targetW = (width * scale).toInt().coerceAtLeast(1)
+        val targetH = (height * scale).toInt().coerceAtLeast(1)
+        return targetW to targetH
     }
 
     private fun readBytesWithLimit(context: Context, uri: Uri, maxBytes: Int): ByteArray {
@@ -332,6 +361,16 @@ object ImageUploadHelper {
             }
             output.toByteArray()
         } ?: error("Gagal membaca file gambar dari galeri.")
+    }
+
+    private fun queryFileSizeBytes(context: Context, uri: Uri): Long {
+        return try {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+                afd.length
+            } ?: -1L
+        } catch (_: Exception) {
+            -1L
+        }
     }
 
     private fun extensionFromMime(mimeType: String): String = when {

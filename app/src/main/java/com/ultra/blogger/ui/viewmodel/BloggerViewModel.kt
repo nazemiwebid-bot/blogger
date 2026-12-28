@@ -59,8 +59,15 @@ data class EditorState(
     val editorMode: EditorMode = EditorMode.WRITER,
     val isDraft: Boolean = false,
     val itemUrl: String? = null,
+    val pendingHtmlContent: String? = null,
     val isSaving: Boolean = false,
     val isUploadingImage: Boolean = false
+)
+
+data class RawHtmlDebugEntry(
+    val label: String,
+    val filename: String,
+    val html: String
 )
 
 data class BloggerUiState(
@@ -69,7 +76,9 @@ data class BloggerUiState(
     val autoLoginEnabled: Boolean = false,
     val needsSilentAuth: Boolean = false,
     val isLoading: Boolean = false,
-    val isLoadingMore: Boolean = false,
+    val isLoadingMorePosts: Boolean = false,
+    val isLoadingMorePages: Boolean = false,
+    val isLoadingMoreComments: Boolean = false,
     val errorMessage: String? = null,
     val infoMessage: String? = null,
     val currentUserName: String? = null,
@@ -104,8 +113,7 @@ data class BloggerUiState(
     val lastAiWarnings: List<String> = emptyList(),
     val lastAiPrompt: String? = null,
     val lastAiSourceText: String? = null,
-    val lastRawHtmlDebug: String? = null,
-    val lastRawHtmlFilename: String? = null
+    val lastRawHtmlEntries: List<RawHtmlDebugEntry> = emptyList()
 )
 
 class BloggerViewModel(application: Application) : AndroidViewModel(application) {
@@ -117,6 +125,9 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     private var refreshBlogJob: Job? = null
     private var postsJob: Job? = null
     private var commentsJob: Job? = null
+    private var loadMorePostsJob: Job? = null
+    private var loadMorePagesJob: Job? = null
+    private var loadMoreCommentsJob: Job? = null
     private val inFlightItemActions = mutableSetOf<String>()
 
     private val _uiState = MutableStateFlow(BloggerUiState())
@@ -125,19 +136,20 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     init {
         viewModelScope.launch {
             val autoLogin = prefs.autoLoginEnabled.firstOrNull() ?: false
-            val savedDraft = prefs.getLocalDraft()
             val savedSection = prefs.getActiveSection().coerceIn(0, 2)
             val savedSortOrder = prefs.getPostSortOrder()
             val savedAiSettings = prefs.getAiComposerSettings()
+            val savedCachedModels = decodeCachedModels(prefs.getCachedAiModelsJson())
             if (autoLogin) {
                 // Langsung masuk ke halaman terakhir tanpa layar "Memulihkan sesi…"; token diperbarui senyap di latar belakang.
                 _uiState.update {
                     it.copy(
                         autoLoginEnabled = true,
-                        pendingLocalDraft = savedDraft,
+                        pendingLocalDraft = null,
                         activeSection = savedSection,
                         postSortOrder = savedSortOrder,
                         aiSettings = savedAiSettings,
+                        availableAiModels = savedCachedModels,
                         isAuthenticated = true,
                         isCheckingSession = false,
                         needsSilentAuth = true,
@@ -148,9 +160,10 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                 _uiState.update {
                     it.copy(
                         autoLoginEnabled = false,
-                        pendingLocalDraft = savedDraft,
+                        pendingLocalDraft = null,
                         postSortOrder = savedSortOrder,
                         aiSettings = savedAiSettings,
+                        availableAiModels = savedCachedModels,
                         isAuthenticated = false,
                         isCheckingSession = false
                     )
@@ -433,6 +446,16 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         refreshBlogJob?.cancel()
         postsJob?.cancel()
         commentsJob?.cancel()
+        loadMorePostsJob?.cancel()
+        loadMorePagesJob?.cancel()
+        loadMoreCommentsJob?.cancel()
+        _uiState.update {
+            it.copy(
+                isLoadingMorePosts = false,
+                isLoadingMorePages = false,
+                isLoadingMoreComments = false
+            )
+        }
     }
 
     fun refreshAllForSelectedBlog() {
@@ -457,23 +480,26 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
 
-            // Jalankan 4 request API secara paralel agar loading lebih cepat.
-            val (postsRes, pagesRes, commentsRes, viewsRes) = coroutineScope {
+            // Jalankan 5 request API secara paralel agar data & jumlah total postingan/halaman selalu segar.
+            val (postsRes, pagesRes, commentsRes, viewsRes, blogsRes) = coroutineScope {
                 val postsDeferred = async { repository.fetchPosts(blogId, currentPostFilter, pageToken = null, orderBy = currentPostSortOrder) }
                 val pagesDeferred = async { repository.fetchPages(blogId, pageToken = null) }
                 val commentsDeferred = async { repository.fetchComments(blogId, currentCommentFilter, pageToken = null, postId = currentCommentPostId) }
                 val viewsDeferred = async { repository.fetchPageViews(blogId) }
-                Quadruple(
+                val blogsDeferred = async { repository.fetchBlogs() }
+                Quintuple(
                     postsDeferred.await(),
                     pagesDeferred.await(),
                     commentsDeferred.await(),
-                    viewsDeferred.await()
+                    viewsDeferred.await(),
+                    blogsDeferred.await()
                 )
             }
 
             // Abaikan hasil jika pengguna sudah berpindah ke blog lain.
             if (_uiState.value.selectedBlog?.id != blogId) return@launch
 
+            val refreshedBlog = blogsRes.getOrNull()?.find { it.id == blogId } ?: blog
             val postsPage = postsRes.getOrNull()
             val pagesPage = pagesRes.getOrNull()
             val commentsPage = commentsRes.getOrNull()
@@ -493,23 +519,27 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             val hasViewsData = viewsRes.isSuccess && (allTimeViews != null || thirtyDayViews != null || sevenDayViews != null)
 
             val prevStats = _uiState.value.blogStats
+            val freshPostsTotal = refreshedBlog.posts?.totalItems
             val totalPosts = when {
                 currentPostFilter == "ALL" && postsPage != null && postsPage.nextPageToken == null -> posts.size
-                currentPostFilter == "ALL" && postsPage != null -> maxOf(blog.posts?.totalItems ?: 0, posts.size)
-                else -> prevStats.totalPosts.takeIf { it > 0 } ?: (blog.posts?.totalItems ?: posts.size)
+                currentPostFilter == "ALL" && postsPage != null -> maxOf(freshPostsTotal ?: 0, posts.size)
+                else -> prevStats.totalPosts.takeIf { it > 0 } ?: (freshPostsTotal ?: posts.size)
             }
             val totalPostsExact = when {
-                currentPostFilter == "ALL" && postsPage != null -> postsPage.nextPageToken == null || (blog.posts?.totalItems ?: 0) >= posts.size
+                currentPostFilter == "ALL" && postsPage != null ->
+                    postsPage.nextPageToken == null || (blogsRes.isSuccess && (freshPostsTotal ?: 0) >= posts.size)
                 else -> prevStats.totalPostsIsExact
             }
 
+            val freshPagesTotal = refreshedBlog.pages?.totalItems
             val totalPages = when {
                 pagesPage != null && pagesPage.nextPageToken == null -> pages.size
-                pagesPage != null -> maxOf(blog.pages?.totalItems ?: 0, pages.size)
-                else -> prevStats.totalPages.takeIf { it > 0 } ?: (blog.pages?.totalItems ?: pages.size)
+                pagesPage != null -> maxOf(freshPagesTotal ?: 0, pages.size)
+                else -> prevStats.totalPages.takeIf { it > 0 } ?: (freshPagesTotal ?: pages.size)
             }
             val totalPagesExact = when {
-                pagesPage != null -> pagesPage.nextPageToken == null || (blog.pages?.totalItems ?: 0) >= pages.size
+                pagesPage != null ->
+                    pagesPage.nextPageToken == null || (blogsRes.isSuccess && (freshPagesTotal ?: 0) >= pages.size)
                 else -> prevStats.totalPagesIsExact
             }
 
@@ -544,9 +574,12 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                 handleUnauthorized()
                 return@launch
             }
+            val updatedBlogsList = blogsRes.getOrNull()
             _uiState.update { state ->
                 state.copy(
                     isLoading = false,
+                    selectedBlog = refreshedBlog,
+                    blogs = if (!updatedBlogsList.isNullOrEmpty()) updatedBlogsList else state.blogs,
                     posts = posts,
                     pages = pages,
                     comments = comments,
@@ -563,99 +596,121 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     fun loadMorePosts() {
         val blogId = _uiState.value.selectedBlog?.id ?: return
         val token = _uiState.value.postsNextPageToken ?: return
-        if (_uiState.value.isLoadingMore || _uiState.value.isSearchMode) return
+        if (_uiState.value.isLoadingMorePosts || _uiState.value.isSearchMode) return
         val activeFilter = _uiState.value.postFilter
         val activeSortOrder = _uiState.value.postSortOrder
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMore = true) }
-            repository.fetchPosts(blogId, activeFilter, pageToken = token, orderBy = activeSortOrder)
-                .onSuccess { page ->
-                    if (_uiState.value.selectedBlog?.id != blogId) return@onSuccess
-                    _uiState.update { state ->
-                        val merged = (state.posts + page.items).distinctBy { it.id }
-                        state.copy(
-                            isLoadingMore = false,
-                            posts = merged,
-                            postsNextPageToken = page.nextPageToken,
-                            blogStats = if (state.postFilter == "ALL") {
-                                state.blogStats.copy(
-                                    totalPosts = maxOf(state.blogStats.totalPosts, merged.size),
-                                    totalPostsIsExact = page.nextPageToken == null || state.blogStats.totalPostsIsExact
-                                )
-                            } else {
-                                state.blogStats
-                            }
-                        )
+        loadMorePostsJob?.cancel()
+        loadMorePostsJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMorePosts = true) }
+            try {
+                repository.fetchPosts(blogId, activeFilter, pageToken = token, orderBy = activeSortOrder)
+                    .onSuccess { page ->
+                        if (_uiState.value.selectedBlog?.id != blogId ||
+                            _uiState.value.postFilter != activeFilter ||
+                            _uiState.value.postSortOrder != activeSortOrder ||
+                            _uiState.value.isSearchMode
+                        ) return@onSuccess
+                        _uiState.update { state ->
+                            val merged = (state.posts + page.items).distinctBy { it.id }
+                            state.copy(
+                                isLoadingMorePosts = false,
+                                posts = merged,
+                                postsNextPageToken = page.nextPageToken,
+                                blogStats = if (state.postFilter == "ALL") {
+                                    state.blogStats.copy(
+                                        totalPosts = maxOf(state.blogStats.totalPosts, merged.size),
+                                        totalPostsIsExact = page.nextPageToken == null || state.blogStats.totalPostsIsExact
+                                    )
+                                } else {
+                                    state.blogStats
+                                }
+                            )
+                        }
                     }
-                }
-                .onFailure { e ->
-                    _uiState.update { it.copy(isLoadingMore = false) }
-                    handleApiError(e, "Gagal memuat data tambahan.")
-                }
+                    .onFailure { e ->
+                        _uiState.update { it.copy(isLoadingMorePosts = false) }
+                        handleApiError(e, "Gagal memuat data tambahan.")
+                    }
+            } finally {
+                _uiState.update { it.copy(isLoadingMorePosts = false) }
+            }
         }
     }
 
     fun loadMorePages() {
         val blogId = _uiState.value.selectedBlog?.id ?: return
         val token = _uiState.value.pagesNextPageToken ?: return
-        if (_uiState.value.isLoadingMore) return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMore = true) }
-            repository.fetchPages(blogId, pageToken = token)
-                .onSuccess { page ->
-                    if (_uiState.value.selectedBlog?.id != blogId) return@onSuccess
-                    _uiState.update { state ->
-                        val merged = (state.pages + page.items).distinctBy { it.id }
-                        state.copy(
-                            isLoadingMore = false,
-                            pages = merged,
-                            pagesNextPageToken = page.nextPageToken,
-                            blogStats = state.blogStats.copy(
-                                totalPages = maxOf(state.blogStats.totalPages, merged.size),
-                                totalPagesIsExact = page.nextPageToken == null || state.blogStats.totalPagesIsExact
+        if (_uiState.value.isLoadingMorePages) return
+        loadMorePagesJob?.cancel()
+        loadMorePagesJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMorePages = true) }
+            try {
+                repository.fetchPages(blogId, pageToken = token)
+                    .onSuccess { page ->
+                        if (_uiState.value.selectedBlog?.id != blogId) return@onSuccess
+                        _uiState.update { state ->
+                            val merged = (state.pages + page.items).distinctBy { it.id }
+                            state.copy(
+                                isLoadingMorePages = false,
+                                pages = merged,
+                                pagesNextPageToken = page.nextPageToken,
+                                blogStats = state.blogStats.copy(
+                                    totalPages = maxOf(state.blogStats.totalPages, merged.size),
+                                    totalPagesIsExact = page.nextPageToken == null || state.blogStats.totalPagesIsExact
+                                )
                             )
-                        )
+                        }
                     }
-                }
-                .onFailure { e ->
-                    _uiState.update { it.copy(isLoadingMore = false) }
-                    handleApiError(e, "Gagal memuat data tambahan.")
-                }
+                    .onFailure { e ->
+                        _uiState.update { it.copy(isLoadingMorePages = false) }
+                        handleApiError(e, "Gagal memuat data tambahan.")
+                    }
+            } finally {
+                _uiState.update { it.copy(isLoadingMorePages = false) }
+            }
         }
     }
 
     fun loadMoreComments() {
         val blogId = _uiState.value.selectedBlog?.id ?: return
         val token = _uiState.value.commentsNextPageToken ?: return
-        if (_uiState.value.isLoadingMore) return
+        if (_uiState.value.isLoadingMoreComments) return
         val activeFilter = _uiState.value.commentFilter
         val activePostId = _uiState.value.commentPostIdFilter
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMore = true) }
-            repository.fetchComments(blogId, activeFilter, pageToken = token, postId = activePostId)
-                .onSuccess { page ->
-                    if (_uiState.value.selectedBlog?.id != blogId) return@onSuccess
-                    _uiState.update { state ->
-                        val merged = (state.comments + page.items).distinctBy { it.id }
-                        state.copy(
-                            isLoadingMore = false,
-                            comments = merged,
-                            commentsNextPageToken = page.nextPageToken,
-                            blogStats = if (state.commentFilter == "ALL" && activePostId == null) {
-                                state.blogStats.copy(
-                                    totalComments = maxOf(state.blogStats.totalComments, merged.size),
-                                    totalCommentsIsExact = page.nextPageToken == null
-                                )
-                            } else {
-                                state.blogStats
-                            }
-                        )
+        loadMoreCommentsJob?.cancel()
+        loadMoreCommentsJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMoreComments = true) }
+            try {
+                repository.fetchComments(blogId, activeFilter, pageToken = token, postId = activePostId)
+                    .onSuccess { page ->
+                        if (_uiState.value.selectedBlog?.id != blogId ||
+                            _uiState.value.commentFilter != activeFilter ||
+                            _uiState.value.commentPostIdFilter != activePostId
+                        ) return@onSuccess
+                        _uiState.update { state ->
+                            val merged = (state.comments + page.items).distinctBy { it.id }
+                            state.copy(
+                                isLoadingMoreComments = false,
+                                comments = merged,
+                                commentsNextPageToken = page.nextPageToken,
+                                blogStats = if (state.commentFilter == "ALL" && activePostId == null) {
+                                    state.blogStats.copy(
+                                        totalComments = maxOf(state.blogStats.totalComments, merged.size),
+                                        totalCommentsIsExact = page.nextPageToken == null
+                                    )
+                                } else {
+                                    state.blogStats
+                                }
+                            )
+                        }
                     }
-                }
-                .onFailure { e ->
-                    _uiState.update { it.copy(isLoadingMore = false) }
-                    handleApiError(e, "Gagal memuat data tambahan.")
-                }
+                    .onFailure { e ->
+                        _uiState.update { it.copy(isLoadingMoreComments = false) }
+                        handleApiError(e, "Gagal memuat data tambahan.")
+                    }
+            } finally {
+                _uiState.update { it.copy(isLoadingMoreComments = false) }
+            }
         }
     }
 
@@ -667,13 +722,15 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         }
         val blogId = _uiState.value.selectedBlog?.id ?: return
         postsJob?.cancel()
+        loadMorePostsJob?.cancel()
         postsJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isLoading = true,
                     isSearchMode = true,
                     activeSearchQuery = trimmed,
-                    postsNextPageToken = null
+                    postsNextPageToken = null,
+                    isLoadingMorePosts = false
                 )
             }
             repository.searchPosts(blogId, trimmed, orderBy = _uiState.value.postSortOrder)
@@ -720,12 +777,14 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
 
     fun setPostFilter(filter: String) {
         postsJob?.cancel()
+        loadMorePostsJob?.cancel()
         _uiState.update {
             it.copy(
                 postFilter = filter,
                 isSearchMode = false,
                 activeSearchQuery = "",
-                selectedLabelFilter = null
+                selectedLabelFilter = null,
+                isLoadingMorePosts = false
             )
         }
         val blog = _uiState.value.selectedBlog ?: return
@@ -790,7 +849,8 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
 
     fun setCommentFilter(filter: String) {
         commentsJob?.cancel()
-        _uiState.update { it.copy(commentFilter = filter) }
+        loadMoreCommentsJob?.cancel()
+        _uiState.update { it.copy(commentFilter = filter, isLoadingMoreComments = false) }
         val blogId = _uiState.value.selectedBlog?.id ?: return
         val activePostId = _uiState.value.commentPostIdFilter
         commentsJob = viewModelScope.launch {
@@ -957,13 +1017,18 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(editor = it.editor.copy(title = value)) }
     }
 
-    fun switchToHtmlEditorMode(convertedHtml: String) {
+    fun prepareHtmlEditorDraft(convertedHtml: String) {
         _uiState.update {
             it.copy(
-                editor = it.editor.copy(
-                    content = convertedHtml,
-                    editorMode = EditorMode.HTML
-                )
+                editor = it.editor.copy(pendingHtmlContent = convertedHtml)
+            )
+        }
+    }
+
+    fun discardPendingHtmlEditor() {
+        _uiState.update {
+            it.copy(
+                editor = it.editor.copy(pendingHtmlContent = null)
             )
         }
     }
@@ -973,7 +1038,8 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             it.copy(
                 editor = it.editor.copy(
                     content = html,
-                    editorMode = EditorMode.HTML
+                    editorMode = EditorMode.HTML,
+                    pendingHtmlContent = null
                 )
             )
         }
@@ -1279,6 +1345,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             AiComposerClient.fetchAvailableModels(apiKey)
                 .onSuccess { models ->
+                    prefs.saveCachedAiModelsJson(encodeCachedModels(models))
                     _uiState.update {
                         it.copy(
                             isLoadingAiModels = false,
@@ -1299,7 +1366,43 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun clearAiModelStatus() {
-        _uiState.update { it.copy(aiModelStatus = null, availableAiModels = emptyList()) }
+        _uiState.update { it.copy(aiModelStatus = null) }
+    }
+
+    private fun encodeCachedModels(models: List<AiModelOption>): String {
+        val arr = org.json.JSONArray()
+        models.forEach { m ->
+            arr.put(
+                org.json.JSONObject()
+                    .put("id", m.id)
+                    .put("name", m.name)
+                    .put("outputTokens", m.outputTokens)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeCachedModels(raw: String): List<AiModelOption> {
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").trim()
+                    if (id.isEmpty()) continue
+                    add(
+                        AiModelOption(
+                            id = id,
+                            name = obj.optString("name").ifBlank { id },
+                            outputTokens = obj.optInt("outputTokens", 0)
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     fun saveCustomAiStyle(existingSlug: String?, label: String, description: String, role: String, rules: String) {
@@ -1330,11 +1433,220 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         saveAiSettings(current.copy(customStylesJson = newJson, styleSlug = newDefault))
     }
 
+    private data class PreparedAiSource(
+        val sourceText: String,
+        val sourceCount: Int,
+        val mainImageUrl: String,
+        val mainImageCredit: String,
+        val mainImageSourceUrl: String,
+        val contentImages: List<com.ultra.blogger.util.ScrapedImageRef>,
+        val succeededUrls: List<String>,
+        val attemptSummary: List<String>,
+        val warnings: List<String>,
+        val rawHtmlEntries: List<RawHtmlDebugEntry>
+    )
+
+    private suspend fun scrapeAndPrepareAiSource(
+        sourceUrls: List<String>,
+        settings: AiComposerSettings,
+        enableImages: Boolean
+    ): PreparedAiSource? {
+        val cleanedUrls = sourceUrls.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3)
+        if (cleanedUrls.size < 2) {
+            _uiState.update {
+                it.copy(
+                    isComposingAi = false,
+                    aiComposeError = "Minimal 2 URL sumber diperlukan (Sumber 1 & Sumber 2 wajib)."
+                )
+            }
+            return null
+        }
+
+        val scrapeOpts = ScrapeOptions(
+            extractImages = enableImages,
+            googleTranslateEnabled = settings.googleTranslateEnabled,
+            localCookieEnabled = settings.localCookieEnabled,
+            localCookie = settings.localCookie,
+            scraperApiEnabled = settings.scraperApiEnabled,
+            scraperApiKey = settings.scraperApiKey,
+            scraperApiRenderJs = settings.scraperApiRenderJs,
+            sourceQsEnabled = settings.sourceQsEnabled,
+            sourceQs = settings.sourceQs,
+            sourceQsExclude = settings.sourceQsExclude,
+            sourceQsLocalEnabled = settings.sourceQsLocalEnabled,
+            sourceQsLocalRules = settings.sourceQsLocalRules
+        )
+        val scrapeRes = ArticleScraper.fetchArticles(cleanedUrls, scrapeOpts)
+        val batch = scrapeRes.getOrElse { err ->
+            _uiState.update {
+                it.copy(
+                    isComposingAi = false,
+                    aiComposeError = ErrorMapper.toUserMessage(err, "Gagal mengambil isi artikel sumber.")
+                )
+            }
+            return null
+        }
+
+        val articles = batch.articles
+        val warnings = batch.warnings.toMutableList()
+        val attemptSummary = mutableListOf<String>()
+        val rawHtmlEntries = mutableListOf<RawHtmlDebugEntry>()
+
+        // Rekam log & HTML mentah untuk SEMUA sumber (sukses maupun gagal), seperti view-scraper.php.
+        batch.sourceLogs.forEach { sl ->
+            sl.attemptLog.forEach { log ->
+                val htmlBody = log.rawHtml
+                if (!htmlBody.isNullOrBlank()) {
+                    val safeDomain = ArticleScraper.domainOf(sl.url).replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "source" }
+                    rawHtmlEntries.add(
+                        RawHtmlDebugEntry(
+                            label = "HTML Sumber ${sl.sourceNumber} (${AiComposerClient.viaLabel(log.method)})",
+                            filename = "raw_s${sl.sourceNumber}_${safeDomain}_${log.method}.html",
+                            html = htmlBody
+                        )
+                    )
+                }
+            }
+            val logDetail = if (sl.attemptLog.isEmpty()) {
+                "URL tidak valid"
+            } else {
+                sl.attemptLog.joinToString(" -> ") { log ->
+                    val status = when {
+                        !log.downloadOk -> "gagal download (${log.downloadMessage})"
+                        log.parseOk == false -> "gagal urai (${log.parseMessage})"
+                        else -> "sukses"
+                    }
+                    "${AiComposerClient.viaLabel(log.method)}: $status"
+                }
+            }
+            val outcome = if (sl.success) "sukses via ${AiComposerClient.viaLabel(sl.via)}" else "gagal semua metode"
+            attemptSummary.add("Sumber ${sl.sourceNumber} (${ArticleScraper.domainOf(sl.url)}) [$outcome]: $logDetail")
+        }
+
+        if (articles.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    isComposingAi = false,
+                    lastAiAttemptSummary = attemptSummary,
+                    lastAiWarnings = warnings,
+                    lastRawHtmlEntries = rawHtmlEntries,
+                    aiComposeError = warnings.joinToString("\n").ifBlank { "Gagal mengambil isi artikel sumber." }
+                )
+            }
+            return null
+        }
+
+        var mainImageUrl = ""
+        var mainImageCredit = ""
+        var mainImageSourceUrl = ""
+        val contentImages = mutableListOf<com.ultra.blogger.util.ScrapedImageRef>()
+        val succeededUrls = mutableListOf<String>()
+        articles.forEach { a ->
+            succeededUrls.add(a.url)
+            if (enableImages && mainImageUrl.isBlank() && a.mainImageUrl.isNotBlank()) {
+                mainImageUrl = a.mainImageUrl
+                mainImageCredit = a.mainImageCredit
+                mainImageSourceUrl = a.url
+            }
+            if (enableImages) {
+                contentImages.addAll(a.contentImages)
+            }
+        }
+        val sourceText = articles.mapIndexed { idx, a ->
+            val domain = ArticleScraper.domainOf(a.url).ifBlank { a.url }
+            val header = "=== PRIMARY SOURCE ${idx + 1} (site: ${a.url} ($domain)) ===\n\n"
+            header + a.content
+        }.joinToString("\n\n")
+
+        if (sourceText.isBlank()) {
+            _uiState.update {
+                it.copy(isComposingAi = false, aiComposeError = "Teks sumber artikel kosong.")
+            }
+            return null
+        }
+
+        val dedupedContentImages = contentImages
+            .distinctBy { ArticleScraper.normalizeImageDedupKey(it.src) }
+            .filterNot {
+                mainImageUrl.isNotBlank() &&
+                    ArticleScraper.normalizeImageDedupKey(it.src) == ArticleScraper.normalizeImageDedupKey(mainImageUrl)
+            }
+            .take(12)
+
+        return PreparedAiSource(
+            sourceText = sourceText,
+            sourceCount = articles.size,
+            mainImageUrl = mainImageUrl,
+            mainImageCredit = mainImageCredit,
+            mainImageSourceUrl = mainImageSourceUrl,
+            contentImages = dedupedContentImages,
+            succeededUrls = succeededUrls,
+            attemptSummary = attemptSummary,
+            warnings = warnings,
+            rawHtmlEntries = rawHtmlEntries
+        )
+    }
+
+    /**
+     * Melakukan scraping URL sumber dengan alur yang sama persis seperti composeArticleWithAi,
+     * lalu merakit prompt penuh (tanpa memanggil Gemini) untuk disalin ke clipboard.
+     */
+    fun prepareCopyPromptOnly(
+        sourceUrls: List<String>,
+        styleSlug: String,
+        enableImages: Boolean = false,
+        onPromptReady: (String) -> Unit
+    ) {
+        if (_uiState.value.isComposingAi) return
+        val settings = _uiState.value.aiSettings
+        val cleanedUrlsPrecheck = sourceUrls.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3)
+        if (cleanedUrlsPrecheck.size < 2) {
+            _uiState.update {
+                it.copy(aiComposeError = "Minimal 2 URL sumber diperlukan (Sumber 1 & Sumber 2 wajib).")
+            }
+            return
+        }
+
+        _uiState.update {
+            it.copy(
+                isComposingAi = true,
+                aiComposeError = null,
+                lastAiAttemptSummary = emptyList(),
+                lastAiWarnings = emptyList()
+            )
+        }
+        viewModelScope.launch {
+            val prepared = scrapeAndPrepareAiSource(sourceUrls, settings, enableImages) ?: return@launch
+            val prompt = AiNewsStyles.buildPrompt(
+                articleText = prepared.sourceText,
+                styleSlug = styleSlug,
+                outputLanguage = settings.outputLanguage,
+                sourceCount = prepared.sourceCount,
+                images = prepared.contentImages,
+                customStylesJson = settings.customStylesJson
+            )
+            _uiState.update {
+                it.copy(
+                    isComposingAi = false,
+                    aiComposeError = null,
+                    lastAiAttemptSummary = prepared.attemptSummary,
+                    lastAiWarnings = prepared.warnings,
+                    lastAiPrompt = if (settings.showAiPrompt) prompt else null,
+                    lastAiSourceText = prepared.sourceText.trim(),
+                    lastRawHtmlEntries = prepared.rawHtmlEntries,
+                    infoMessage = "Prompt lengkap dari artikel sumber siap disalin."
+                )
+            }
+            onPromptReady(prompt)
+        }
+    }
+
     fun composeArticleWithAi(
         sourceUrls: List<String>,
         styleSlug: String,
         enableImages: Boolean = false,
         reasoningEnabled: Boolean = _uiState.value.aiSettings.reasoningEnabled,
+        overrideModel: String? = null,
         onDraftReady: () -> Unit
     ) {
         if (_uiState.value.isComposingAi) return
@@ -1349,9 +1661,9 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         val cleanedUrlsPrecheck = sourceUrls.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3)
-        if (cleanedUrlsPrecheck.isEmpty()) {
+        if (cleanedUrlsPrecheck.size < 2) {
             _uiState.update {
-                it.copy(aiComposeError = "Masukkan minimal 1 URL sumber artikel.")
+                it.copy(aiComposeError = "Minimal 2 URL sumber diperlukan (Sumber 1 & Sumber 2 wajib).")
             }
             return
         }
@@ -1365,145 +1677,41 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             )
         }
         viewModelScope.launch {
-            val cleanedUrls = sourceUrls.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3)
-            val sourceText: String
-            val sourceCount: Int
-            var mainImageUrl = ""
-            var mainImageCredit = ""
-            var mainImageSourceUrl = ""
-            val contentImages = mutableListOf<com.ultra.blogger.util.ScrapedImageRef>()
-            val attemptSummary = mutableListOf<String>()
-            val warnings = mutableListOf<String>()
-            val succeededUrls = mutableListOf<String>()
-            var lastRawHtml: String? = null
-            var lastRawFilename: String? = null
-
-            if (cleanedUrls.isNotEmpty()) {
-                val scrapeOpts = ScrapeOptions(
-                    extractImages = enableImages,
-                    googleTranslateEnabled = settings.googleTranslateEnabled,
-                    localCookieEnabled = settings.localCookieEnabled,
-                    localCookie = settings.localCookie,
-                    scraperApiEnabled = settings.scraperApiEnabled,
-                    scraperApiKey = settings.scraperApiKey,
-                    scraperApiRenderJs = settings.scraperApiRenderJs,
-                    sourceQsEnabled = settings.sourceQsEnabled,
-                    sourceQs = settings.sourceQs,
-                    sourceQsExclude = settings.sourceQsExclude,
-                    sourceQsLocalEnabled = settings.sourceQsLocalEnabled,
-                    sourceQsLocalRules = settings.sourceQsLocalRules
-                )
-                val scrapeRes = ArticleScraper.fetchArticles(cleanedUrls, scrapeOpts)
-                val batch = scrapeRes.getOrElse { err ->
-                    _uiState.update {
-                        it.copy(
-                            isComposingAi = false,
-                            aiComposeError = ErrorMapper.toUserMessage(err, "Gagal mengambil isi artikel sumber.")
-                        )
-                    }
-                    return@launch
-                }
-                val articles = batch.articles
-                warnings.addAll(batch.warnings)
-                sourceCount = articles.size
-                articles.forEachIndexed { idx, a ->
-                    succeededUrls.add(a.url)
-                    val htmlEntry = a.attemptLog.lastOrNull { !it.rawHtml.isNullOrBlank() }
-                    if (htmlEntry != null) {
-                        lastRawHtml = htmlEntry.rawHtml
-                        val safeDomain = ArticleScraper.domainOf(a.url).replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "source" }
-                        lastRawFilename = "raw_${safeDomain}_${htmlEntry.method}.html"
-                    }
-                    val logDetail = a.attemptLog.joinToString(" -> ") { log ->
-                        val status = when {
-                            !log.downloadOk -> "gagal download (${log.downloadMessage})"
-                            log.parseOk == false -> "gagal urai (${log.parseMessage})"
-                            else -> "sukses"
-                        }
-                        "${AiComposerClient.viaLabel(log.method)}: $status"
-                    }
-                    attemptSummary.add("Sumber ${idx + 1} (${ArticleScraper.domainOf(a.url)}): $logDetail")
-                    if (enableImages && mainImageUrl.isBlank() && a.mainImageUrl.isNotBlank()) {
-                        mainImageUrl = a.mainImageUrl
-                        mainImageCredit = a.mainImageCredit
-                        mainImageSourceUrl = a.url
-                    }
-                    if (enableImages) {
-                        contentImages.addAll(a.contentImages)
-                    }
-                }
-                sourceText = articles.mapIndexed { idx, a ->
-                    val header = if (articles.size > 1) "=== SOURCE ${idx + 1} ===\n" else ""
-                    val titleLine = if (a.title.isNotBlank()) "TITLE: ${a.title}\n\n" else ""
-                    header + titleLine + a.content
-                }.joinToString("\n\n---\n\n")
-            } else {
-                _uiState.update {
-                    it.copy(isComposingAi = false, aiComposeError = "Masukkan minimal 1 URL sumber artikel.")
-                }
-                return@launch
-            }
-
-            if (sourceText.isBlank()) {
-                _uiState.update {
-                    it.copy(isComposingAi = false, aiComposeError = "Teks sumber artikel kosong.")
-                }
-                return@launch
-            }
-
-            val updatedSettings = settings.copy(
-                styleSlug = styleSlug,
-                reasoningEnabled = reasoningEnabled
-            )
-            _uiState.update { it.copy(aiSettings = updatedSettings) }
-            prefs.saveAiComposerSettings(updatedSettings)
-
-            val resolvedSiteName = updatedSettings.siteName.ifBlank {
-                _uiState.value.selectedBlog?.name.orEmpty()
-            }
+            val prepared = scrapeAndPrepareAiSource(sourceUrls, settings, enableImages) ?: return@launch
+            val resolvedModel = overrideModel?.trim()?.takeIf { it.isNotBlank() } ?: settings.activeModel()
             val result = AiComposerClient.rewriteArticle(
                 apiKey = apiKey,
-                model = updatedSettings.activeModel(),
+                model = resolvedModel,
                 styleSlug = styleSlug,
-                outputLanguage = updatedSettings.outputLanguage,
-                articleText = sourceText,
-                sourceCount = sourceCount,
+                outputLanguage = settings.outputLanguage,
+                articleText = prepared.sourceText,
+                sourceCount = prepared.sourceCount,
                 reasoningEnabled = reasoningEnabled,
-                siteInfoEnabled = updatedSettings.siteInfoEnabled,
-                siteName = resolvedSiteName,
-                customStylesJson = updatedSettings.customStylesJson,
-                mainImageUrl = mainImageUrl,
-                mainImageCredit = mainImageCredit,
-                mainImageSourceUrl = mainImageSourceUrl,
-                contentImages = contentImages
-                    .distinctBy { ArticleScraper.normalizeImageDedupKey(it.src) }
-                    .filterNot {
-                        mainImageUrl.isNotBlank() &&
-                            ArticleScraper.normalizeImageDedupKey(it.src) == ArticleScraper.normalizeImageDedupKey(mainImageUrl)
-                    }
-                    .take(12),
-                sourceUrls = succeededUrls,
-                showSourceLinks = updatedSettings.showSourceLinks,
-                attemptSummary = attemptSummary,
-                warnings = warnings
+                customStylesJson = settings.customStylesJson,
+                mainImageUrl = prepared.mainImageUrl,
+                mainImageCredit = prepared.mainImageCredit,
+                mainImageSourceUrl = prepared.mainImageSourceUrl,
+                contentImages = prepared.contentImages,
+                sourceUrls = prepared.succeededUrls,
+                showSourceLinks = settings.showSourceLinks,
+                attemptSummary = prepared.attemptSummary,
+                warnings = prepared.warnings
             )
             result.onSuccess { composed ->
                 val newSessionId = nextSessionId()
                 prefs.saveActiveSection(0)
-                val imgNote = if (enableImages && (mainImageUrl.isNotBlank() || contentImages.isNotEmpty())) {
+                val imgNote = if (enableImages && (prepared.mainImageUrl.isNotBlank() || prepared.contentImages.isNotEmpty())) {
                     " (gambar disisipkan)"
                 } else ""
                 _uiState.update {
                     it.copy(
-                        aiSettings = updatedSettings,
                         isComposingAi = false,
                         aiComposeError = null,
                         lastAiAttemptSummary = composed.attemptSummary,
                         lastAiWarnings = composed.warnings,
-                        lastAiPrompt = if (updatedSettings.showAiPrompt) composed.usedPrompt else null,
+                        lastAiPrompt = if (settings.showAiPrompt) composed.usedPrompt else null,
                         lastAiSourceText = composed.sourceCopyText,
-                        lastRawHtmlDebug = lastRawHtml,
-                        lastRawHtmlFilename = lastRawFilename,
+                        lastRawHtmlEntries = prepared.rawHtmlEntries,
                         activeSection = 0,
                         pendingLocalDraft = null,
                         editor = EditorState(
@@ -1522,12 +1730,10 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
-                        aiSettings = updatedSettings,
                         isComposingAi = false,
-                        lastAiAttemptSummary = attemptSummary,
-                        lastAiWarnings = warnings,
-                        lastRawHtmlDebug = lastRawHtml,
-                        lastRawHtmlFilename = lastRawFilename,
+                        lastAiAttemptSummary = prepared.attemptSummary,
+                        lastAiWarnings = prepared.warnings,
+                        lastRawHtmlEntries = prepared.rawHtmlEntries,
                         aiComposeError = ErrorMapper.toUserMessage(err, "Gagal membuat artikel dengan AI.")
                     )
                 }
@@ -1549,7 +1755,9 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 isLoading = false,
-                isLoadingMore = false,
+                isLoadingMorePosts = false,
+                isLoadingMorePages = false,
+                isLoadingMoreComments = false,
                 isCheckingSession = false,
                 needsSilentAuth = true,
                 isAuthenticated = currentlyAuthenticated,
@@ -1580,9 +1788,10 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             autoLoginEnabled = false,
             needsSilentAuth = false,
             postSortOrder = currentState.postSortOrder,
-            aiSettings = currentState.aiSettings
+            aiSettings = currentState.aiSettings,
+            availableAiModels = currentState.availableAiModels
         )
     }
 
-    private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+    private data class Quintuple<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
 }

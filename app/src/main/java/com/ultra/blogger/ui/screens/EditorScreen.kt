@@ -137,6 +137,7 @@ fun EditorScreen(
     var showLinkDialog by remember { mutableStateOf(false) }
     var linkUrlInput by remember { mutableStateOf("") }
     var linkTextInput by remember { mutableStateOf("") }
+    var linkError by remember { mutableStateOf<String?>(null) }
 
     // Auto-save draf lokal offline hanya untuk artikel baru agar tidak menimpa draf lain saat mengedit artikel lama.
     LaunchedEffect(editor.title, editor.content, editor.labelsText, hasUnsavedChanges, editor.editingId) {
@@ -204,7 +205,9 @@ fun EditorScreen(
     fun openHtmlMode() {
         if (!isHtmlMode) {
             val converted = HtmlFormatter.plainTextToHtml(writerField.text)
-            viewModel.switchToHtmlEditorMode(converted)
+            viewModel.prepareHtmlEditorDraft(converted)
+        } else {
+            viewModel.discardPendingHtmlEditor()
         }
         onOpenHtmlEditor()
     }
@@ -637,13 +640,13 @@ fun EditorScreen(
                 if (safeUrl != null) {
                     val alt = imageAltInput.trim()
                     insertWriterSnippet("\n\n![$alt]($safeUrl)\n\n")
+                    imageUrlInput = ""
+                    imageAltInput = ""
+                    imageUploadError = null
+                    showImageDialog = false
                 } else if (imageUrlInput.isNotBlank()) {
-                    viewModel.setError("URL gambar tidak valid. Gunakan awalan https:// atau http://.")
+                    imageUploadError = "URL gambar tidak valid. Gunakan awalan https:// atau http://."
                 }
-                imageUrlInput = ""
-                imageAltInput = ""
-                imageUploadError = null
-                showImageDialog = false
             },
             onDismiss = {
                 imageUploadError = null
@@ -656,21 +659,29 @@ fun EditorScreen(
         InsertLinkDialog(
             linkText = linkTextInput,
             linkUrl = linkUrlInput,
+            errorMessage = linkError,
             onTextChange = { linkTextInput = it },
-            onUrlChange = { linkUrlInput = it },
+            onUrlChange = {
+                linkError = null
+                linkUrlInput = it
+            },
             onConfirm = {
                 val safeUrl = HtmlFormatter.sanitizeUrl(linkUrlInput)
                 if (safeUrl != null) {
                     val label = linkTextInput.ifBlank { safeUrl }.trim()
                     insertWriterSnippet("[$label]($safeUrl)")
+                    linkTextInput = ""
+                    linkUrlInput = ""
+                    linkError = null
+                    showLinkDialog = false
                 } else if (linkUrlInput.isNotBlank()) {
-                    viewModel.setError("URL tautan tidak valid. Gunakan awalan https:// atau http://.")
+                    linkError = "URL tautan tidak valid. Gunakan awalan https:// atau http://."
                 }
-                linkTextInput = ""
-                linkUrlInput = ""
-                showLinkDialog = false
             },
-            onDismiss = { showLinkDialog = false }
+            onDismiss = {
+                linkError = null
+                showLinkDialog = false
+            }
         )
     }
 }

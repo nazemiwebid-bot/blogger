@@ -192,8 +192,10 @@ fun CommentsScreen(
                                         Icon(Icons.Default.CheckCircle, contentDescription = "Setujui")
                                     }
                                 }
-                                IconButton(onClick = { onMarkSpam(comment) }) {
-                                    Icon(Icons.Default.Report, contentDescription = "Tandai Spam")
+                                if (statusUpper != "SPAM") {
+                                    IconButton(onClick = { onMarkSpam(comment) }) {
+                                        Icon(Icons.Default.Report, contentDescription = "Tandai Spam")
+                                    }
                                 }
                                 IconButton(onClick = { pendingDelete = comment }) {
                                     Icon(Icons.Default.Delete, contentDescription = "Hapus")
@@ -232,16 +234,19 @@ fun CommentsScreen(
             title = { Text("Kelola / Hapus Komentar") },
             text = { Text("Pilih hapus isi saja atau hapus komentar secara permanen dari blog.") },
             confirmButton = {
-                TextButton(onClick = {
-                    onDelete(comment)
-                    pendingDelete = null
-                }) { Text("Hapus Permanen", color = MaterialTheme.colorScheme.error) }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        onDelete(comment)
+                        pendingDelete = null
+                    }) { Text("Hapus Permanen", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = {
+                        onRemoveContent(comment)
+                        pendingDelete = null
+                    }) { Text("Hapus Isi Saja") }
+                }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    onRemoveContent(comment)
-                    pendingDelete = null
-                }) { Text("Hapus Isi Saja") }
+                TextButton(onClick = { pendingDelete = null }) { Text("Batal") }
             }
         )
     }
