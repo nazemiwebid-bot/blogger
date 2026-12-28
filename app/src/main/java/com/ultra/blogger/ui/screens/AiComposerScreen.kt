@@ -86,9 +86,9 @@ fun AiComposerScreen(
     val activeModel = settings.activeModel().ifBlank { AiComposerClient.DEFAULT_MODEL }
     val isConfigured = settings.activeApiKey().isNotBlank()
 
-    var url1 by remember { mutableStateOf("") }
-    var url2 by remember { mutableStateOf("") }
-    var url3 by remember { mutableStateOf("") }
+    val url1 = uiState.aiDraftUrl1
+    val url2 = uiState.aiDraftUrl2
+    val url3 = uiState.aiDraftUrl3
     var selectedModelId by remember(settings.geminiModel) { mutableStateOf(activeModel) }
     var selectedStyleSlug by remember(settings.styleSlug) { mutableStateOf(settings.styleSlug) }
     var enableImages by remember { mutableStateOf(false) } // Default nonaktif sesuai plugin
@@ -368,11 +368,28 @@ fun AiComposerScreen(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text(
-                        text = "URL Artikel Sumber",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "URL Artikel Sumber",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (activeSourceCount > 0) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.clearAiDraftUrls()
+                                    viewModel.clearAiComposeError()
+                                },
+                                enabled = !uiState.isComposingAi
+                            ) {
+                                Text("Bersihkan")
+                            }
+                        }
+                    }
                     Text(
                         text = "Sumber 1 adalah sumber utama; Sumber 2 & 3 sebagai pendukung untuk memperkaya tulisan.",
                         style = MaterialTheme.typography.bodySmall,
@@ -380,7 +397,7 @@ fun AiComposerScreen(
                     )
                     OutlinedTextField(
                         value = url1,
-                        onValueChange = { url1 = it; viewModel.clearAiComposeError() },
+                        onValueChange = { viewModel.updateAiDraftUrls(it, url2, url3); viewModel.clearAiComposeError() },
                         label = { Text("Sumber 1 — Sumber Utama (Wajib)") },
                         placeholder = { Text("https://detik.com/news/...") },
                         singleLine = true,
@@ -389,7 +406,7 @@ fun AiComposerScreen(
                     )
                     OutlinedTextField(
                         value = url2,
-                        onValueChange = { url2 = it; viewModel.clearAiComposeError() },
+                        onValueChange = { viewModel.updateAiDraftUrls(url1, it, url3); viewModel.clearAiComposeError() },
                         label = { Text("Sumber 2 — Pendukung (Wajib)") },
                         placeholder = { Text("https://kompas.com/read/...") },
                         singleLine = true,
@@ -398,7 +415,7 @@ fun AiComposerScreen(
                     )
                     OutlinedTextField(
                         value = url3,
-                        onValueChange = { url3 = it; viewModel.clearAiComposeError() },
+                        onValueChange = { viewModel.updateAiDraftUrls(url1, url2, it); viewModel.clearAiComposeError() },
                         label = { Text("Sumber 3 — Pendukung (Opsional)") },
                         placeholder = { Text("https://cnnindonesia.com/...") },
                         singleLine = true,

@@ -113,7 +113,10 @@ data class BloggerUiState(
     val lastAiWarnings: List<String> = emptyList(),
     val lastAiPrompt: String? = null,
     val lastAiSourceText: String? = null,
-    val lastRawHtmlEntries: List<RawHtmlDebugEntry> = emptyList()
+    val lastRawHtmlEntries: List<RawHtmlDebugEntry> = emptyList(),
+    val aiDraftUrl1: String = "",
+    val aiDraftUrl2: String = "",
+    val aiDraftUrl3: String = ""
 )
 
 class BloggerViewModel(application: Application) : AndroidViewModel(application) {
@@ -140,6 +143,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             val savedSortOrder = prefs.getPostSortOrder()
             val savedAiSettings = prefs.getAiComposerSettings()
             val savedCachedModels = decodeCachedModels(prefs.getCachedAiModelsJson())
+            val (savedAiUrl1, savedAiUrl2, savedAiUrl3) = prefs.getAiDraftUrls()
             if (autoLogin) {
                 // Langsung masuk ke halaman terakhir tanpa layar "Memulihkan sesi…"; token diperbarui senyap di latar belakang.
                 _uiState.update {
@@ -150,6 +154,9 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                         postSortOrder = savedSortOrder,
                         aiSettings = savedAiSettings,
                         availableAiModels = savedCachedModels,
+                        aiDraftUrl1 = savedAiUrl1,
+                        aiDraftUrl2 = savedAiUrl2,
+                        aiDraftUrl3 = savedAiUrl3,
                         isAuthenticated = true,
                         isCheckingSession = false,
                         needsSilentAuth = true,
@@ -164,6 +171,9 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                         postSortOrder = savedSortOrder,
                         aiSettings = savedAiSettings,
                         availableAiModels = savedCachedModels,
+                        aiDraftUrl1 = savedAiUrl1,
+                        aiDraftUrl2 = savedAiUrl2,
+                        aiDraftUrl3 = savedAiUrl3,
                         isAuthenticated = false,
                         isCheckingSession = false
                     )
@@ -1438,6 +1448,23 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             prefs.saveAiComposerSettings(settings)
         }
+    }
+
+    fun updateAiDraftUrls(url1: String, url2: String, url3: String) {
+        _uiState.update {
+            it.copy(
+                aiDraftUrl1 = url1,
+                aiDraftUrl2 = url2,
+                aiDraftUrl3 = url3
+            )
+        }
+        viewModelScope.launch {
+            prefs.saveAiDraftUrls(url1, url2, url3)
+        }
+    }
+
+    fun clearAiDraftUrls() {
+        updateAiDraftUrls("", "", "")
     }
 
     fun clearAiComposeError() {

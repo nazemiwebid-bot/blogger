@@ -162,6 +162,9 @@ class AppPreferences(private val context: Context) {
         val AI_SOURCE_QS_LOCAL_RULES = stringPreferencesKey("ai_source_qs_local_rules")
         val AI_CUSTOM_STYLES_JSON = stringPreferencesKey("ai_custom_styles_json")
         val AI_CACHED_MODELS_JSON = stringPreferencesKey("ai_cached_models_json")
+        val AI_DRAFT_URL_1 = stringPreferencesKey("ai_draft_url_1")
+        val AI_DRAFT_URL_2 = stringPreferencesKey("ai_draft_url_2")
+        val AI_DRAFT_URL_3 = stringPreferencesKey("ai_draft_url_3")
 
         // Kunci lama yang tidak lagi dipakai — dibersihkan saat sesi diperbarui/logout.
         private val LEGACY_LAST_ACCESS_TOKEN = stringPreferencesKey("last_access_token")
@@ -279,6 +282,23 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    suspend fun getAiDraftUrls(): Triple<String, String, String> {
+        val prefs = context.dataStore.data.firstOrNull()
+        return Triple(
+            prefs?.get(AI_DRAFT_URL_1).orEmpty(),
+            prefs?.get(AI_DRAFT_URL_2).orEmpty(),
+            prefs?.get(AI_DRAFT_URL_3).orEmpty()
+        )
+    }
+
+    suspend fun saveAiDraftUrls(url1: String, url2: String, url3: String) {
+        context.dataStore.edit { prefs ->
+            prefs[AI_DRAFT_URL_1] = url1
+            prefs[AI_DRAFT_URL_2] = url2
+            prefs[AI_DRAFT_URL_3] = url3
+        }
+    }
+
     suspend fun saveSelectedBlogId(blogId: String) {
         context.dataStore.edit { prefs ->
             prefs[SELECTED_BLOG_ID] = blogId
@@ -304,6 +324,9 @@ class AppPreferences(private val context: Context) {
             prefs.remove(DRAFT_IS_PAGE)
             prefs.remove(DRAFT_EDITING_ID)
             prefs.remove(DRAFT_SAVED_AT_MS)
+            prefs.remove(AI_DRAFT_URL_1)
+            prefs.remove(AI_DRAFT_URL_2)
+            prefs.remove(AI_DRAFT_URL_3)
             removeLegacyKeys(prefs)
         }
     }
