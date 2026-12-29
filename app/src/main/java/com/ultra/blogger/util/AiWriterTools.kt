@@ -12,11 +12,6 @@ data class AiKeywordSuggestion(
     val intent: String = ""
 )
 
-enum class AiWriterOutputType(val id: String, val label: String) {
-    ARTICLE("article", "Artikel"),
-    OUTLINE("outline", "Outline")
-}
-
 data class AiWriterPreset(
     val key: String,
     val label: String,
@@ -47,8 +42,7 @@ data class AiWriterRequest(
     val cta: String = "Sertakan ajakan bertindak (CTA) yang halus dan relevan",
     val examples: String = "Ya, sertakan contoh nyata",
     val contentType: String = "Umum",
-    val instruction: String = "",
-    val outputType: AiWriterOutputType = AiWriterOutputType.ARTICLE
+    val instruction: String = ""
 )
 
 object AiWriterTools {
@@ -112,7 +106,7 @@ object AiWriterTools {
         ),
         AiWriterPreset(
             key = "landing_page",
-            label = "Landing Page",
+            label = "Copywriting Landing Page",
             tone = "Persuasif dan meyakinkan",
             goal = "Mendorong tindakan (klik, daftar, beli)",
             pov = "Orang kedua: Anda",
@@ -126,7 +120,7 @@ object AiWriterTools {
         ),
         AiWriterPreset(
             key = "seo_edu",
-            label = "Edukasi SEO",
+            label = "Artikel Edukasi SEO",
             tone = "Edukatif dan jelas",
             goal = "Mengedukasi pembaca",
             pov = "Orang kedua: Anda",
@@ -168,7 +162,7 @@ object AiWriterTools {
         ),
         AiWriterPreset(
             key = "social_caption",
-            label = "Caption Sosmed",
+            label = "Caption Sosial Media",
             tone = "Lucu, cerdas, dan playful",
             goal = "Memancing diskusi dan komentar",
             pov = "Orang kedua: Anda",
@@ -185,18 +179,26 @@ object AiWriterTools {
     val tones: List<Pair<String, String>> = listOf(
         "Edukatif dan jelas" to "Edukatif dan jelas",
         "Netral dan objektif" to "Netral dan objektif",
-        "Ringkas dan langsung ke inti" to "Ringkas & to the point",
+        "Ringkas dan langsung ke inti" to "Ringkas dan to the point",
         "Naratif dan imersi" to "Naratif dan imersi",
         "Santai, akrab, dan ringan" to "Santai, akrab, dan ringan",
         "Hangat dan personal" to "Hangat dan personal",
+        "Empatik dan suportif" to "Empatik dan suportif",
         "Profesional dan tepercaya" to "Profesional dan tepercaya",
         "Formal dan korporat" to "Formal dan korporat",
+        "Akademik dan ilmiah" to "Akademik dan ilmiah",
         "Jurnalistik dan faktual" to "Jurnalistik dan faktual",
         "Persuasif dan meyakinkan" to "Persuasif dan meyakinkan",
+        "Hard-selling dan agresif" to "Hard-selling dan agresif",
         "Soft-selling dan natural" to "Soft-selling dan natural",
+        "FOMO dan urgensi tinggi" to "FOMO dan urgensi tinggi",
         "Enerjik dan dinamis" to "Enerjik dan dinamis",
         "Inspiratif dan motivatif" to "Inspiratif dan motivatif",
+        "Optimistis dan uplifting" to "Optimistis dan uplifting",
         "Lucu, cerdas, dan playful" to "Lucu, cerdas, dan playful",
+        "Sarkastik dan witty" to "Sarkastik dan witty",
+        "Santai ala Gen-Z" to "Santai ala Gen-Z",
+        "Elegan dan premium" to "Elegan dan premium",
         "Teknikal dan presisi" to "Teknikal dan presisi",
         "SEO-friendly dan natural" to "SEO-friendly dan natural"
     )
@@ -269,71 +271,58 @@ object AiWriterTools {
         "2500-3000 kata"
     )
 
-    fun buildPrompt(req: AiWriterRequest): String {
+    val DEFAULT_PROMPT_TEMPLATE: String = """Tulis konten HTML yang siap ditempel ke Blogger.
+Anda adalah orang asli {bahasa} dan penutur asli bahasa {bahasa} sekaligus penulis profesional senior yang menguasai bahasa {bahasa} secara fasih dan alami. Tulis SELURUH artikel sepenuhnya dalam bahasa {bahasa} dengan gaya yang luwes, natural, dan idiomatis — jangan kaku, terasa seperti robot, atau terdengar seperti terjemahan harfiah.
+Topik utama: {topik}
+Kata kunci utama: {kata_kunci}
+Target pembaca: {audiens}
+Tujuan konten: {tujuan}
+Nada tulisan: {nada}
+Sudut pandang: {sudut_pandang}
+Tingkat formalitas: {formalitas}
+Target panjang: {panjang}
+Bahasa output: {bahasa}
+Format penulisan: {format}
+CTA (ajakan bertindak): {cta}
+Contoh praktis: {contoh}
+
+Tugas: tulis artikel lengkap dengan panjang sekitar {panjang}.
+Struktur wajib:
+  • Pembuka (hook kuat 2-3 kalimat + gambaran singkat isi artikel)
+  • Minimal 4 bagian utama H2, gunakan sub-topik H3 sesuai kebutuhan
+  • Bagian penutup berisi rangkuman dan CTA yang natural
+Kepadatan kata kunci: sekitar 1-2% dari total kata, tersebar secara alami di H2, paragraf pertama, dan penutup.
+
+Aturan penting:
+- kembalikan HANYA HTML, tanpa markdown, tanpa blok kode (```html), dan tanpa penjelasan tambahan
+- gunakan tag berikut: <h2>, <h3>, <p>, <ul>, <ol>, <li>, <strong>, <em>, <blockquote>, <br>
+- jangan buat tag H1 — judul artikel dikelola oleh Blogger
+- hindari pengulangan dan kalimat yang terasa seperti robot
+- jangan sertakan tag <html>, <head>, atau <body>
+- jangan beri judul H2 generik seperti "Pendahuluan", "Kesimpulan", atau "Ringkasan" — gunakan subjudul bernomor dan deskriptif"""
+
+    fun buildPrompt(req: AiWriterRequest, customTemplate: String = ""): String {
         val lang = req.language.trim().ifBlank { "Indonesia" }
         val topic = req.topic.trim()
         val keyword = req.keyword.trim().ifBlank { "tidak ditentukan" }
         val audience = req.audience.trim().ifBlank { "umum" }
         val tone = req.tone.trim().ifBlank { "Edukatif dan jelas" }
         val length = req.length.trim().ifBlank { "1000-1400 kata" }
+        val template = customTemplate.trim().ifBlank { DEFAULT_PROMPT_TEMPLATE }
 
-        val lines = mutableListOf(
-            "Tulis konten HTML yang siap ditempel ke Blogger.",
-            "Anda adalah penutur asli bahasa $lang sekaligus penulis profesional senior yang menguasai bahasa $lang secara fasih dan alami. Tulis SELURUH artikel sepenuhnya dalam bahasa $lang dengan gaya yang luwes, natural, dan idiomatis — jangan kaku, terasa seperti robot, atau terdengar seperti terjemahan harfiah.",
-            "Topik utama: $topic",
-            "Kata kunci utama: $keyword",
-            "Target pembaca: $audience",
-            "Tujuan konten: ${req.goal}",
-            "Jenis konten: ${req.contentType}",
-            "Nada tulisan: $tone",
-            "Sudut pandang: ${req.pov}",
-            "Tingkat formalitas: ${req.formality}",
-            "Target panjang: $length",
-            "Bahasa output: $lang",
-            "Format penulisan: ${req.structure}",
-            "Preset gaya: ${req.presetLabel}",
-            "CTA (ajakan bertindak): ${req.cta}",
-            "Contoh praktis: ${req.examples}",
-            ""
-        )
-
-        if (req.instruction.trim().isNotEmpty()) {
-            lines.add("Instruksi tambahan dari pengguna:")
-            lines.add(req.instruction.trim())
-            lines.add("")
-        }
-
-        if (req.contentType.contains("Hiburan", ignoreCase = true) ||
-            req.contentType.contains("Entertainment", ignoreCase = true)
-        ) {
-            lines.add("Khusus konten hiburan: gunakan hook pembuka yang cepat, bahasa yang hidup, dan ritme paragraf yang ringan.")
-            lines.add("")
-        }
-
-        if (req.outputType == AiWriterOutputType.OUTLINE) {
-            lines.add("Tugas: susun kerangka (outline) artikel yang lengkap, bukan artikel penuh.")
-            lines.add("Atur 6-10 poin utama H2, masing-masing dengan 2-3 sub-poin H3.")
-            lines.add("Beri setiap poin satu kalimat pengait yang menjelaskan apa yang dibahas di bagian tersebut.")
-            lines.add("Sertakan perkiraan jumlah kata per bagian di dalam tanda kurung, misalnya (~200 kata).")
-        } else {
-            lines.add("Tugas: tulis artikel lengkap dengan panjang sekitar $length.")
-            lines.add("Struktur wajib:")
-            lines.add("  • Pembuka (hook kuat 2-3 kalimat + gambaran singkat isi artikel)")
-            lines.add("  • Minimal 4 bagian utama H2, gunakan sub-topik H3, daftar poin, atau bernomor sesuai kebutuhan")
-            lines.add("  • Bagian penutup berisi rangkuman dan CTA yang natural")
-            lines.add("Kepadatan kata kunci: sekitar 1-2% dari total kata, tersebar secara alami di H2, paragraf pertama, dan penutup.")
-        }
-
-        lines.add("")
-        lines.add("Aturan penting:")
-        lines.add("- kembalikan HANYA HTML, tanpa markdown, tanpa blok kode (```html), dan tanpa penjelasan tambahan")
-        lines.add("- gunakan tag berikut: <h2>, <h3>, <p>, <ul>, <ol>, <li>, <strong>, <em>, <blockquote>, <br>")
-        lines.add("- jangan buat tag H1 — judul artikel dikelola oleh Blogger")
-        lines.add("- hindari pengulangan dan kalimat yang terasa seperti robot")
-        lines.add("- jangan sertakan tag <html>, <head>, atau <body>")
-        lines.add("- jangan beri judul H2 generik seperti \"Pendahuluan\", \"Kesimpulan\", atau \"Ringkasan\" — gunakan subjudul bernomor dan mengandung kata kunci yang tepat")
-
-        return lines.joinToString("\n")
+        return template
+            .replace("{bahasa}", lang)
+            .replace("{topik}", topic)
+            .replace("{kata_kunci}", keyword)
+            .replace("{audiens}", audience)
+            .replace("{tujuan}", req.goal)
+            .replace("{nada}", tone)
+            .replace("{sudut_pandang}", req.pov)
+            .replace("{formalitas}", req.formality)
+            .replace("{panjang}", length)
+            .replace("{format}", req.structure)
+            .replace("{cta}", req.cta)
+            .replace("{contoh}", req.examples)
     }
 
     fun buildTopicSuggestionsPrompt(

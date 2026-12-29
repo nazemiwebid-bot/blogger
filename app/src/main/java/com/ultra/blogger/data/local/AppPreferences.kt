@@ -10,6 +10,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
+import com.ultra.blogger.util.AiImageModule
+import com.ultra.blogger.util.AiWriterTools
 import com.ultra.blogger.util.ThinkingLevel
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,7 +21,25 @@ private val Context.dataStore by preferencesDataStore(name = "blogger_studio_pre
 data class AiComposerSettings(
     val geminiApiKey: String = "",
     val geminiModel: String = "",
-    val thinkingLevel: String = ThinkingLevel.MEDIUM.apiValue
+    val thinkingLevel: String = ThinkingLevel.MEDIUM.apiValue,
+    // Default form AI Penulis
+    val defaultWriterPresetKey: String = AiWriterTools.presets.first().key,
+    val defaultWriterContentType: String = AiWriterTools.presets.first().contentType,
+    val defaultWriterTone: String = AiWriterTools.presets.first().tone,
+    val defaultWriterGoal: String = AiWriterTools.presets.first().goal,
+    val defaultWriterPov: String = AiWriterTools.presets.first().pov,
+    val defaultWriterFormality: String = AiWriterTools.presets.first().formality,
+    val defaultWriterLength: String = AiWriterTools.presets.first().length,
+    val defaultWriterStructure: String = AiWriterTools.presets.first().structure,
+    val defaultWriterCta: String = AiWriterTools.presets.first().cta,
+    val defaultWriterExamples: String = AiWriterTools.presets.first().examples,
+    val defaultWriterLanguage: String = "Indonesia",
+    val defaultWriterAudience: String = "",
+    val writerPromptTemplate: String = "",
+    // Default form AI Gambar
+    val defaultImageModule: String = AiImageModule.BOTH.id,
+    val defaultImageMaxCount: Int = 5,
+    val defaultImageAltLanguage: String = "Indonesia"
 ) {
     fun activeApiKey(): String = geminiApiKey
 
@@ -27,14 +47,34 @@ data class AiComposerSettings(
 
     fun resolvedThinkingLevel(): ThinkingLevel = ThinkingLevel.fromRaw(thinkingLevel)
 
+    fun resolvedImageModule(): AiImageModule =
+        AiImageModule.entries.firstOrNull { it.id == defaultImageModule }
+            ?: AiImageModule.BOTH
+
     fun toBackupJson(): String {
         return JSONObject()
             .put("format", "ultra_blogger_ai_backup")
-            .put("version", 2)
+            .put("version", 3)
             .put("provider", "gemini")
             .put("geminiApiKey", geminiApiKey)
             .put("geminiModel", geminiModel)
             .put("thinkingLevel", resolvedThinkingLevel().apiValue)
+            .put("defaultWriterPresetKey", defaultWriterPresetKey)
+            .put("defaultWriterContentType", defaultWriterContentType)
+            .put("defaultWriterTone", defaultWriterTone)
+            .put("defaultWriterGoal", defaultWriterGoal)
+            .put("defaultWriterPov", defaultWriterPov)
+            .put("defaultWriterFormality", defaultWriterFormality)
+            .put("defaultWriterLength", defaultWriterLength)
+            .put("defaultWriterStructure", defaultWriterStructure)
+            .put("defaultWriterCta", defaultWriterCta)
+            .put("defaultWriterExamples", defaultWriterExamples)
+            .put("defaultWriterLanguage", defaultWriterLanguage)
+            .put("defaultWriterAudience", defaultWriterAudience)
+            .put("writerPromptTemplate", writerPromptTemplate)
+            .put("defaultImageModule", resolvedImageModule().id)
+            .put("defaultImageMaxCount", defaultImageMaxCount.coerceIn(1, 15))
+            .put("defaultImageAltLanguage", defaultImageAltLanguage)
             .toString(2)
     }
 
@@ -64,11 +104,28 @@ data class AiComposerSettings(
                 } else {
                     ThinkingLevel.MEDIUM.apiValue
                 }
+                val fallbackPreset = AiWriterTools.presets.first()
                 Result.success(
                     AiComposerSettings(
                         geminiApiKey = obj.optString("geminiApiKey"),
                         geminiModel = resolvedGeminiModel,
-                        thinkingLevel = resolvedThinking
+                        thinkingLevel = resolvedThinking,
+                        defaultWriterPresetKey = obj.optString("defaultWriterPresetKey").ifBlank { fallbackPreset.key },
+                        defaultWriterContentType = obj.optString("defaultWriterContentType").ifBlank { fallbackPreset.contentType },
+                        defaultWriterTone = obj.optString("defaultWriterTone").ifBlank { fallbackPreset.tone },
+                        defaultWriterGoal = obj.optString("defaultWriterGoal").ifBlank { fallbackPreset.goal },
+                        defaultWriterPov = obj.optString("defaultWriterPov").ifBlank { fallbackPreset.pov },
+                        defaultWriterFormality = obj.optString("defaultWriterFormality").ifBlank { fallbackPreset.formality },
+                        defaultWriterLength = obj.optString("defaultWriterLength").ifBlank { fallbackPreset.length },
+                        defaultWriterStructure = obj.optString("defaultWriterStructure").ifBlank { fallbackPreset.structure },
+                        defaultWriterCta = obj.optString("defaultWriterCta").ifBlank { fallbackPreset.cta },
+                        defaultWriterExamples = obj.optString("defaultWriterExamples").ifBlank { fallbackPreset.examples },
+                        defaultWriterLanguage = obj.optString("defaultWriterLanguage").ifBlank { "Indonesia" },
+                        defaultWriterAudience = obj.optString("defaultWriterAudience"),
+                        writerPromptTemplate = obj.optString("writerPromptTemplate"),
+                        defaultImageModule = obj.optString("defaultImageModule").ifBlank { AiImageModule.BOTH.id },
+                        defaultImageMaxCount = obj.optInt("defaultImageMaxCount", 5).coerceIn(1, 15),
+                        defaultImageAltLanguage = obj.optString("defaultImageAltLanguage").ifBlank { "Indonesia" }
                     )
                 )
             } catch (e: Exception) {
@@ -102,6 +159,24 @@ class AppPreferences(private val context: Context) {
         val AI_THINKING_LEVEL = stringPreferencesKey("ai_thinking_level")
         private val LEGACY_AI_REASONING_ENABLED = booleanPreferencesKey("ai_reasoning_enabled")
         val AI_CACHED_MODELS_JSON = stringPreferencesKey("ai_cached_models_json")
+
+        val AI_DEF_WRITER_PRESET = stringPreferencesKey("ai_def_writer_preset")
+        val AI_DEF_WRITER_CONTENT_TYPE = stringPreferencesKey("ai_def_writer_content_type")
+        val AI_DEF_WRITER_TONE = stringPreferencesKey("ai_def_writer_tone")
+        val AI_DEF_WRITER_GOAL = stringPreferencesKey("ai_def_writer_goal")
+        val AI_DEF_WRITER_POV = stringPreferencesKey("ai_def_writer_pov")
+        val AI_DEF_WRITER_FORMALITY = stringPreferencesKey("ai_def_writer_formality")
+        val AI_DEF_WRITER_LENGTH = stringPreferencesKey("ai_def_writer_length")
+        val AI_DEF_WRITER_STRUCTURE = stringPreferencesKey("ai_def_writer_structure")
+        val AI_DEF_WRITER_CTA = stringPreferencesKey("ai_def_writer_cta")
+        val AI_DEF_WRITER_EXAMPLES = stringPreferencesKey("ai_def_writer_examples")
+        val AI_DEF_WRITER_LANGUAGE = stringPreferencesKey("ai_def_writer_language")
+        val AI_DEF_WRITER_AUDIENCE = stringPreferencesKey("ai_def_writer_audience")
+        val AI_WRITER_PROMPT_TEMPLATE = stringPreferencesKey("ai_writer_prompt_template")
+
+        val AI_DEF_IMAGE_MODULE = stringPreferencesKey("ai_def_image_module")
+        val AI_DEF_IMAGE_MAX_COUNT = intPreferencesKey("ai_def_image_max_count")
+        val AI_DEF_IMAGE_ALT_LANGUAGE = stringPreferencesKey("ai_def_image_alt_language")
 
         // Kunci lama yang tidak lagi dipakai — dibersihkan saat sesi diperbarui/logout.
         private val LEGACY_LAST_ACCESS_TOKEN = stringPreferencesKey("last_access_token")
@@ -170,10 +245,27 @@ class AppPreferences(private val context: Context) {
             if (legacyBool != null) ThinkingLevel.fromLegacyReasoning(legacyBool).apiValue
             else ThinkingLevel.MEDIUM.apiValue
         }
+        val fallbackPreset = AiWriterTools.presets.first()
         return AiComposerSettings(
             geminiApiKey = p[AI_KEY_GEMINI].orEmpty(),
             geminiModel = AiComposerSettings.sanitizeLegacyGeminiModel(p[AI_MODEL_GEMINI].orEmpty().ifBlank { p[AI_MODEL].orEmpty() }),
-            thinkingLevel = resolvedThinking
+            thinkingLevel = resolvedThinking,
+            defaultWriterPresetKey = p[AI_DEF_WRITER_PRESET].orEmpty().ifBlank { fallbackPreset.key },
+            defaultWriterContentType = p[AI_DEF_WRITER_CONTENT_TYPE].orEmpty().ifBlank { fallbackPreset.contentType },
+            defaultWriterTone = p[AI_DEF_WRITER_TONE].orEmpty().ifBlank { fallbackPreset.tone },
+            defaultWriterGoal = p[AI_DEF_WRITER_GOAL].orEmpty().ifBlank { fallbackPreset.goal },
+            defaultWriterPov = p[AI_DEF_WRITER_POV].orEmpty().ifBlank { fallbackPreset.pov },
+            defaultWriterFormality = p[AI_DEF_WRITER_FORMALITY].orEmpty().ifBlank { fallbackPreset.formality },
+            defaultWriterLength = p[AI_DEF_WRITER_LENGTH].orEmpty().ifBlank { fallbackPreset.length },
+            defaultWriterStructure = p[AI_DEF_WRITER_STRUCTURE].orEmpty().ifBlank { fallbackPreset.structure },
+            defaultWriterCta = p[AI_DEF_WRITER_CTA].orEmpty().ifBlank { fallbackPreset.cta },
+            defaultWriterExamples = p[AI_DEF_WRITER_EXAMPLES].orEmpty().ifBlank { fallbackPreset.examples },
+            defaultWriterLanguage = p[AI_DEF_WRITER_LANGUAGE].orEmpty().ifBlank { "Indonesia" },
+            defaultWriterAudience = p[AI_DEF_WRITER_AUDIENCE].orEmpty(),
+            writerPromptTemplate = p[AI_WRITER_PROMPT_TEMPLATE].orEmpty(),
+            defaultImageModule = p[AI_DEF_IMAGE_MODULE].orEmpty().ifBlank { AiImageModule.BOTH.id },
+            defaultImageMaxCount = (p[AI_DEF_IMAGE_MAX_COUNT] ?: 5).coerceIn(1, 15),
+            defaultImageAltLanguage = p[AI_DEF_IMAGE_ALT_LANGUAGE].orEmpty().ifBlank { "Indonesia" }
         )
     }
 
@@ -184,6 +276,24 @@ class AppPreferences(private val context: Context) {
             prefs[AI_MODEL_GEMINI] = settings.geminiModel
             prefs[AI_THINKING_LEVEL] = settings.resolvedThinkingLevel().apiValue
             prefs.remove(LEGACY_AI_REASONING_ENABLED)
+
+            prefs[AI_DEF_WRITER_PRESET] = settings.defaultWriterPresetKey
+            prefs[AI_DEF_WRITER_CONTENT_TYPE] = settings.defaultWriterContentType
+            prefs[AI_DEF_WRITER_TONE] = settings.defaultWriterTone
+            prefs[AI_DEF_WRITER_GOAL] = settings.defaultWriterGoal
+            prefs[AI_DEF_WRITER_POV] = settings.defaultWriterPov
+            prefs[AI_DEF_WRITER_FORMALITY] = settings.defaultWriterFormality
+            prefs[AI_DEF_WRITER_LENGTH] = settings.defaultWriterLength
+            prefs[AI_DEF_WRITER_STRUCTURE] = settings.defaultWriterStructure
+            prefs[AI_DEF_WRITER_CTA] = settings.defaultWriterCta
+            prefs[AI_DEF_WRITER_EXAMPLES] = settings.defaultWriterExamples
+            prefs[AI_DEF_WRITER_LANGUAGE] = settings.defaultWriterLanguage.trim().ifBlank { "Indonesia" }
+            prefs[AI_DEF_WRITER_AUDIENCE] = settings.defaultWriterAudience.trim()
+            prefs[AI_WRITER_PROMPT_TEMPLATE] = settings.writerPromptTemplate
+
+            prefs[AI_DEF_IMAGE_MODULE] = settings.resolvedImageModule().id
+            prefs[AI_DEF_IMAGE_MAX_COUNT] = settings.defaultImageMaxCount.coerceIn(1, 15)
+            prefs[AI_DEF_IMAGE_ALT_LANGUAGE] = settings.defaultImageAltLanguage.trim().ifBlank { "Indonesia" }
         }
     }
 

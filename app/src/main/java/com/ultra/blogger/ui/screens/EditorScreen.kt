@@ -110,7 +110,6 @@ import com.ultra.blogger.util.AiImagePlanResult
 import com.ultra.blogger.util.AiImagePlannerTools
 import com.ultra.blogger.util.AiKeywordSuggestion
 import com.ultra.blogger.util.AiTopicSuggestion
-import com.ultra.blogger.util.AiWriterOutputType
 import com.ultra.blogger.util.AiWriterRequest
 import com.ultra.blogger.util.AiWriterTools
 import com.ultra.blogger.util.EditorAiAction
@@ -148,29 +147,64 @@ fun EditorScreen(
         mutableStateOf(uiState.aiSettings.resolvedThinkingLevel())
     }
     var aiResult by remember(editor.sessionId) { mutableStateOf<EditorAiResult?>(null) }
-    val defaultWriterPreset = remember { AiWriterTools.presets.first() }
-    var writerPresetKey by remember { mutableStateOf(defaultWriterPreset.key) }
+    val savedAiDefaults = uiState.aiSettings
+    val defaultWriterPreset = remember(savedAiDefaults.defaultWriterPresetKey) {
+        AiWriterTools.presets.firstOrNull { it.key == savedAiDefaults.defaultWriterPresetKey }
+            ?: AiWriterTools.presets.first()
+    }
+    var writerPresetKey by remember(savedAiDefaults.defaultWriterPresetKey) {
+        mutableStateOf(defaultWriterPreset.key)
+    }
     var writerTopic by remember(editor.sessionId) { mutableStateOf("") }
     var writerKeyword by remember(editor.sessionId) { mutableStateOf("") }
-    var writerAudience by remember(editor.sessionId) { mutableStateOf("") }
-    var writerContentType by remember { mutableStateOf(defaultWriterPreset.contentType) }
-    var writerTone by remember { mutableStateOf(defaultWriterPreset.tone) }
-    var writerGoal by remember { mutableStateOf(defaultWriterPreset.goal) }
-    var writerPov by remember { mutableStateOf(defaultWriterPreset.pov) }
-    var writerFormality by remember { mutableStateOf(defaultWriterPreset.formality) }
-    var writerLength by remember { mutableStateOf(defaultWriterPreset.length) }
-    var writerStructure by remember { mutableStateOf(defaultWriterPreset.structure) }
-    var writerCta by remember { mutableStateOf(defaultWriterPreset.cta) }
-    var writerExamples by remember { mutableStateOf(defaultWriterPreset.examples) }
-    var writerLanguage by remember { mutableStateOf("Indonesia") }
-    var writerInstruction by remember { mutableStateOf(defaultWriterPreset.instruction) }
-    var writerOutputType by remember { mutableStateOf(AiWriterOutputType.ARTICLE) }
+    var writerAudience by remember(editor.sessionId, savedAiDefaults.defaultWriterAudience) {
+        mutableStateOf(savedAiDefaults.defaultWriterAudience)
+    }
+    var writerContentType by remember(savedAiDefaults.defaultWriterContentType) {
+        mutableStateOf(savedAiDefaults.defaultWriterContentType)
+    }
+    var writerTone by remember(savedAiDefaults.defaultWriterTone) {
+        mutableStateOf(savedAiDefaults.defaultWriterTone)
+    }
+    var writerGoal by remember(savedAiDefaults.defaultWriterGoal) {
+        mutableStateOf(savedAiDefaults.defaultWriterGoal)
+    }
+    var writerPov by remember(savedAiDefaults.defaultWriterPov) {
+        mutableStateOf(savedAiDefaults.defaultWriterPov)
+    }
+    var writerFormality by remember(savedAiDefaults.defaultWriterFormality) {
+        mutableStateOf(savedAiDefaults.defaultWriterFormality)
+    }
+    var writerLength by remember(savedAiDefaults.defaultWriterLength) {
+        mutableStateOf(savedAiDefaults.defaultWriterLength)
+    }
+    var writerStructure by remember(savedAiDefaults.defaultWriterStructure) {
+        mutableStateOf(savedAiDefaults.defaultWriterStructure)
+    }
+    var writerCta by remember(savedAiDefaults.defaultWriterCta) {
+        mutableStateOf(savedAiDefaults.defaultWriterCta)
+    }
+    var writerExamples by remember(savedAiDefaults.defaultWriterExamples) {
+        mutableStateOf(savedAiDefaults.defaultWriterExamples)
+    }
+    var writerLanguage by remember(savedAiDefaults.defaultWriterLanguage) {
+        mutableStateOf(savedAiDefaults.defaultWriterLanguage)
+    }
+    var writerInstruction by remember(savedAiDefaults.defaultWriterPresetKey) {
+        mutableStateOf(defaultWriterPreset.instruction)
+    }
     var topicSuggestions by remember(editor.sessionId) { mutableStateOf<List<AiTopicSuggestion>>(emptyList()) }
     var keywordSuggestions by remember(editor.sessionId) { mutableStateOf<List<AiKeywordSuggestion>>(emptyList()) }
     var showAdvancedWriter by remember { mutableStateOf(false) }
-    var imageModule by remember { mutableStateOf(AiImageModule.BOTH) }
-    var imageMaxCount by remember { mutableStateOf(5) }
-    var imageAltLanguage by remember { mutableStateOf("Indonesia") }
+    var imageModule by remember(savedAiDefaults.defaultImageModule) {
+        mutableStateOf(savedAiDefaults.resolvedImageModule())
+    }
+    var imageMaxCount by remember(savedAiDefaults.defaultImageMaxCount) {
+        mutableStateOf(savedAiDefaults.defaultImageMaxCount)
+    }
+    var imageAltLanguage by remember(savedAiDefaults.defaultImageAltLanguage) {
+        mutableStateOf(savedAiDefaults.defaultImageAltLanguage)
+    }
     var imagePlanResult by remember(editor.sessionId) { mutableStateOf<AiImagePlanResult?>(null) }
     val attachedImageUrls = remember(editor.sessionId) { mutableStateMapOf<String, String>() }
     val aiPostKey = viewModel.buildAiPostKey(uiState.selectedBlog?.id, editor.editingId, isPage)
@@ -888,8 +922,7 @@ fun EditorScreen(
             cta = writerCta,
             examples = writerExamples,
             contentType = writerContentType,
-            instruction = writerInstruction.trim(),
-            outputType = writerOutputType
+            instruction = writerInstruction.trim()
         )
         val hasEditorInput = liveTitle.isNotEmpty() || liveContent.trim().isNotEmpty() || aiInstructionInput.trim().isNotEmpty()
         val hasWriterInput = writerTopic.trim().isNotEmpty()
@@ -1320,30 +1353,6 @@ fun EditorScreen(
                                     onSelect = { writerLength = it }
                                 )
 
-                                Text("Mode Output", style = MaterialTheme.typography.labelMedium)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    AiWriterOutputType.entries.forEach { mode ->
-                                        FilterChip(
-                                            selected = writerOutputType == mode,
-                                            onClick = {
-                                                writerOutputType = mode
-                                                aiResult = null
-                                            },
-                                            label = {
-                                                Text(
-                                                    text = mode.label,
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                                )
-                                            },
-                                            enabled = !uiState.isComposingAi,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                }
                             }
                         }
 
@@ -2137,7 +2146,7 @@ fun EditorScreen(
                     val label = when {
                         aiActiveTab == 2 && imagePlanResult != null -> "Ulangi"
                         aiActiveTab != 2 && aiResult != null -> "Ulangi"
-                        aiActiveTab == 0 -> if (writerOutputType == AiWriterOutputType.OUTLINE) "Buat Outline" else "Buat Artikel"
+                        aiActiveTab == 0 -> "Buat Artikel"
                         aiActiveTab == 1 -> "Proses AI"
                         else -> "Buat Prompt"
                     }
@@ -2193,7 +2202,7 @@ fun EditorScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CompactDropdownField(
+internal fun CompactDropdownField(
     label: String,
     selectedText: String,
     options: List<String>,

@@ -1617,7 +1617,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun buildWriterAiPrompt(request: AiWriterRequest): String {
-        return AiWriterTools.buildPrompt(request)
+        return AiWriterTools.buildPrompt(request, _uiState.value.aiSettings.writerPromptTemplate)
     }
 
     fun runWriterAiAction(
@@ -1644,7 +1644,8 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                 apiKey = apiKey,
                 model = resolvedModel,
                 request = request,
-                thinkingLevel = thinkingLevel
+                thinkingLevel = thinkingLevel,
+                customPromptTemplate = settings.writerPromptTemplate
             )
             result.onSuccess { res ->
                 _uiState.update {

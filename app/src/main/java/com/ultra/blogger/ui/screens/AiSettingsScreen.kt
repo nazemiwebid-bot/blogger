@@ -25,21 +25,22 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -59,6 +60,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ultra.blogger.data.local.AiComposerSettings
 import com.ultra.blogger.ui.viewmodel.BloggerViewModel
 import com.ultra.blogger.util.AiComposerClient
+import com.ultra.blogger.util.AiImageModule
+import com.ultra.blogger.util.AiImagePlannerTools
+import com.ultra.blogger.util.AiWriterTools
 import com.ultra.blogger.util.ThinkingLevel
 import kotlinx.coroutines.launch
 
@@ -82,12 +86,62 @@ fun AiSettingsScreen(
     var modelMenuExpanded by remember { mutableStateOf(false) }
     var backupStatus by remember { mutableStateOf<String?>(null) }
 
+    // Default form AI Penulis
+    var defPresetKey by remember { mutableStateOf(currentSettings.defaultWriterPresetKey) }
+    var defContentType by remember { mutableStateOf(currentSettings.defaultWriterContentType) }
+    var defTone by remember { mutableStateOf(currentSettings.defaultWriterTone) }
+    var defGoal by remember { mutableStateOf(currentSettings.defaultWriterGoal) }
+    var defPov by remember { mutableStateOf(currentSettings.defaultWriterPov) }
+    var defFormality by remember { mutableStateOf(currentSettings.defaultWriterFormality) }
+    var defLength by remember { mutableStateOf(currentSettings.defaultWriterLength) }
+    var defStructure by remember { mutableStateOf(currentSettings.defaultWriterStructure) }
+    var defCta by remember { mutableStateOf(currentSettings.defaultWriterCta) }
+    var defExamples by remember { mutableStateOf(currentSettings.defaultWriterExamples) }
+    var defLanguage by remember { mutableStateOf(currentSettings.defaultWriterLanguage) }
+    var defAudience by remember { mutableStateOf(currentSettings.defaultWriterAudience) }
+    var promptTemplate by remember { mutableStateOf(currentSettings.writerPromptTemplate.ifBlank { AiWriterTools.DEFAULT_PROMPT_TEMPLATE }) }
+
+    // Default form AI Gambar
+    var defImageModule by remember { mutableStateOf(currentSettings.resolvedImageModule()) }
+    var defImageMaxCount by remember { mutableStateOf(currentSettings.defaultImageMaxCount) }
+    var defImageAltLanguage by remember { mutableStateOf(currentSettings.defaultImageAltLanguage) }
+
     fun buildDraftSettings(): AiComposerSettings {
         return AiComposerSettings(
             geminiApiKey = geminiKey.trim(),
             geminiModel = geminiModel.trim(),
-            thinkingLevel = thinkingLevel.apiValue
+            thinkingLevel = thinkingLevel.apiValue,
+            defaultWriterPresetKey = defPresetKey,
+            defaultWriterContentType = defContentType,
+            defaultWriterTone = defTone,
+            defaultWriterGoal = defGoal,
+            defaultWriterPov = defPov,
+            defaultWriterFormality = defFormality,
+            defaultWriterLength = defLength,
+            defaultWriterStructure = defStructure,
+            defaultWriterCta = defCta,
+            defaultWriterExamples = defExamples,
+            defaultWriterLanguage = defLanguage.trim().ifBlank { "Indonesia" },
+            defaultWriterAudience = defAudience.trim(),
+            writerPromptTemplate = if (promptTemplate.trim() == AiWriterTools.DEFAULT_PROMPT_TEMPLATE.trim()) "" else promptTemplate.trim(),
+            defaultImageModule = defImageModule.id,
+            defaultImageMaxCount = defImageMaxCount.coerceIn(1, 15),
+            defaultImageAltLanguage = defImageAltLanguage.trim().ifBlank { "Indonesia" }
         )
+    }
+
+    fun applyPresetDefaults(presetKey: String) {
+        val preset = AiWriterTools.presets.firstOrNull { it.key == presetKey } ?: return
+        defPresetKey = preset.key
+        defContentType = preset.contentType
+        defTone = preset.tone
+        defGoal = preset.goal
+        defPov = preset.pov
+        defFormality = preset.formality
+        defLength = preset.length
+        defStructure = preset.structure
+        defCta = preset.cta
+        defExamples = preset.examples
     }
 
     fun saveAll() {
@@ -121,6 +175,22 @@ fun AiSettingsScreen(
                 geminiKey = restored.geminiApiKey
                 geminiModel = restored.geminiModel
                 thinkingLevel = restored.resolvedThinkingLevel()
+                defPresetKey = restored.defaultWriterPresetKey
+                defContentType = restored.defaultWriterContentType
+                defTone = restored.defaultWriterTone
+                defGoal = restored.defaultWriterGoal
+                defPov = restored.defaultWriterPov
+                defFormality = restored.defaultWriterFormality
+                defLength = restored.defaultWriterLength
+                defStructure = restored.defaultWriterStructure
+                defCta = restored.defaultWriterCta
+                defExamples = restored.defaultWriterExamples
+                defLanguage = restored.defaultWriterLanguage
+                defAudience = restored.defaultWriterAudience
+                promptTemplate = restored.writerPromptTemplate.ifBlank { AiWriterTools.DEFAULT_PROMPT_TEMPLATE }
+                defImageModule = restored.resolvedImageModule()
+                defImageMaxCount = restored.defaultImageMaxCount
+                defImageAltLanguage = restored.defaultImageAltLanguage
                 viewModel.saveAiSettings(restored)
                 backupStatus = "Pengaturan berhasil dipulihkan dari file .json."
                 scope.launch { snackbarHostState.showSnackbar("Pengaturan berhasil dipulihkan.") }
@@ -131,6 +201,10 @@ fun AiSettingsScreen(
             backupStatus = "Gagal membaca file: ${e.message ?: "error"}"
         }
     }
+
+    val selectedPresetLabel = AiWriterTools.presets.firstOrNull { it.key == defPresetKey }?.label
+        ?: AiWriterTools.presets.first().label
+    val selectedToneLabel = AiWriterTools.tones.firstOrNull { it.first == defTone }?.second ?: defTone
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -308,13 +382,208 @@ fun AiSettingsScreen(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Perintah / Prompt AI Penulis",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TextButton(onClick = { promptTemplate = AiWriterTools.DEFAULT_PROMPT_TEMPLATE }) {
+                            Text("Reset Default")
+                        }
+                    }
+                    Text(
+                        text = "Ubah perintah utama AI sesuai gaya blog Anda. Placeholder yang didukung: {bahasa}, {topik}, {kata_kunci}, {audiens}, {tujuan}, {nada}, {sudut_pandang}, {formalitas}, {panjang}, {format}, {cta}, {contoh}.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = promptTemplate,
+                        onValueChange = { promptTemplate = it },
+                        label = { Text("Template Prompt") },
+                        minLines = 10,
+                        maxLines = 22,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            Card {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Default Form AI Penulis",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Otomatis diterapkan setiap kali Anda membuka tab Penulis di editor.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    CompactDropdownField(
+                        label = "Preset Gaya",
+                        selectedText = selectedPresetLabel,
+                        options = AiWriterTools.presets.map { it.label },
+                        enabled = true,
+                        onSelect = { label ->
+                            AiWriterTools.presets.firstOrNull { it.label == label }?.let {
+                                applyPresetDefaults(it.key)
+                            }
+                        }
+                    )
+                    CompactDropdownField(
+                        label = "Nada Tulisan",
+                        selectedText = selectedToneLabel,
+                        options = AiWriterTools.tones.map { it.second },
+                        enabled = true,
+                        onSelect = { label ->
+                            defTone = AiWriterTools.tones.firstOrNull { it.second == label }?.first ?: label
+                        }
+                    )
+                    CompactDropdownField(
+                        label = "Target Panjang",
+                        selectedText = defLength,
+                        options = AiWriterTools.lengths,
+                        enabled = true,
+                        onSelect = { defLength = it }
+                    )
+                    CompactDropdownField(
+                        label = "Jenis Konten",
+                        selectedText = defContentType,
+                        options = AiWriterTools.contentTypes,
+                        enabled = true,
+                        onSelect = { defContentType = it }
+                    )
+                    CompactDropdownField(
+                        label = "Tujuan Konten",
+                        selectedText = defGoal,
+                        options = AiWriterTools.goals,
+                        enabled = true,
+                        onSelect = { defGoal = it }
+                    )
+                    CompactDropdownField(
+                        label = "Sudut Pandang",
+                        selectedText = defPov,
+                        options = AiWriterTools.povOptions,
+                        enabled = true,
+                        onSelect = { defPov = it }
+                    )
+                    CompactDropdownField(
+                        label = "Tingkat Formalitas",
+                        selectedText = defFormality,
+                        options = AiWriterTools.formalityOptions,
+                        enabled = true,
+                        onSelect = { defFormality = it }
+                    )
+                    CompactDropdownField(
+                        label = "Format Penulisan",
+                        selectedText = defStructure,
+                        options = AiWriterTools.structureOptions,
+                        enabled = true,
+                        onSelect = { defStructure = it }
+                    )
+                    CompactDropdownField(
+                        label = "CTA (Ajakan Bertindak)",
+                        selectedText = defCta,
+                        options = AiWriterTools.ctaOptions,
+                        enabled = true,
+                        onSelect = { defCta = it }
+                    )
+                    CompactDropdownField(
+                        label = "Contoh Praktis",
+                        selectedText = defExamples,
+                        options = AiWriterTools.exampleOptions,
+                        enabled = true,
+                        onSelect = { defExamples = it }
+                    )
+                    OutlinedTextField(
+                        value = defLanguage,
+                        onValueChange = { defLanguage = it },
+                        label = { Text("Bahasa Output Default") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = defAudience,
+                        onValueChange = { defAudience = it },
+                        label = { Text("Target Pembaca Default (opsional)") },
+                        placeholder = { Text("Misal: umum, pemula, pekerja kantoran") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            Card {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Default Form AI Gambar",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Otomatis diterapkan setiap kali Anda membuka tab Gambar di editor.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    CompactDropdownField(
+                        label = "Mode Gambar",
+                        selectedText = defImageModule.label,
+                        options = AiImageModule.entries.map { it.label },
+                        enabled = true,
+                        onSelect = { label ->
+                            AiImageModule.entries.firstOrNull { it.label == label }?.let {
+                                defImageModule = it
+                            }
+                        }
+                    )
+                    CompactDropdownField(
+                        label = "Maksimal Gambar H2",
+                        selectedText = "$defImageMaxCount gambar",
+                        options = AiImagePlannerTools.maxImageOptions.map { "$it gambar" },
+                        enabled = true,
+                        onSelect = { label ->
+                            defImageMaxCount = label.substringBefore(" ").toIntOrNull() ?: 5
+                        }
+                    )
+                    OutlinedTextField(
+                        value = defImageAltLanguage,
+                        onValueChange = { defImageAltLanguage = it },
+                        label = { Text("Bahasa Alt Text & Caption Default") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            Card {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Text(
                         text = "Cadangkan & Pulihkan",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Simpan atau pulihkan API Key, model, dan level penalaran dalam file .json.",
+                        text = "Simpan atau pulihkan API Key, model, penalaran, dan default form AI dalam file .json.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

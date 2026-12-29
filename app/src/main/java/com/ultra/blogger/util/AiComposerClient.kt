@@ -103,7 +103,8 @@ object AiComposerClient {
         apiKey: String,
         model: String,
         request: AiWriterRequest,
-        thinkingLevel: ThinkingLevel = ThinkingLevel.MEDIUM
+        thinkingLevel: ThinkingLevel = ThinkingLevel.MEDIUM,
+        customPromptTemplate: String = ""
     ): Result<EditorAiResult> = withContext(Dispatchers.IO) {
         try {
             val cleanKey = apiKey.trim()
@@ -118,7 +119,7 @@ object AiComposerClient {
                 )
             }
             val resolvedModel = model.trim().ifBlank { DEFAULT_MODEL }
-            val prompt = AiWriterTools.buildPrompt(request)
+            val prompt = AiWriterTools.buildPrompt(request, customPromptTemplate)
             val rawOutput = callGemini(
                 apiKey = cleanKey,
                 model = resolvedModel,
