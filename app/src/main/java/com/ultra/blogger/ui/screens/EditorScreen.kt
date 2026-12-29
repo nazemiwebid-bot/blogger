@@ -90,12 +90,22 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import com.ultra.blogger.util.AiComposerClient
+import com.ultra.blogger.util.AiKeywordSuggestion
+import com.ultra.blogger.util.AiTopicSuggestion
+import com.ultra.blogger.util.AiWriterOutputType
+import com.ultra.blogger.util.AiWriterRequest
+import com.ultra.blogger.util.AiWriterTools
 import com.ultra.blogger.util.EditorAiAction
 import com.ultra.blogger.util.EditorAiResult
 import com.ultra.blogger.util.EditorAiTools
@@ -122,14 +132,35 @@ fun EditorScreen(
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var showAiDialog by remember { mutableStateOf(false) }
-    var aiInstructionInput by remember { mutableStateOf("") }
+    var aiActiveTab by remember { mutableStateOf(0) } // 0 = AI Penulis, 1 = AI Editor
+    var aiInstructionInput by remember(editor.sessionId) { mutableStateOf("") }
     var aiSelectedAction by remember { mutableStateOf(EditorAiAction.POLISH) }
     var aiTargetLanguage by remember { mutableStateOf("Indonesia") }
     var aiTargetTone by remember { mutableStateOf("Santai") }
     var aiThinkingLevel by remember(uiState.aiSettings.thinkingLevel) {
         mutableStateOf(uiState.aiSettings.resolvedThinkingLevel())
     }
-    var aiResult by remember { mutableStateOf<EditorAiResult?>(null) }
+    var aiResult by remember(editor.sessionId) { mutableStateOf<EditorAiResult?>(null) }
+    val defaultWriterPreset = remember { AiWriterTools.presets.first() }
+    var writerPresetKey by remember { mutableStateOf(defaultWriterPreset.key) }
+    var writerTopic by remember(editor.sessionId) { mutableStateOf("") }
+    var writerKeyword by remember(editor.sessionId) { mutableStateOf("") }
+    var writerAudience by remember(editor.sessionId) { mutableStateOf("") }
+    var writerContentType by remember { mutableStateOf(defaultWriterPreset.contentType) }
+    var writerTone by remember { mutableStateOf(defaultWriterPreset.tone) }
+    var writerGoal by remember { mutableStateOf(defaultWriterPreset.goal) }
+    var writerPov by remember { mutableStateOf(defaultWriterPreset.pov) }
+    var writerFormality by remember { mutableStateOf(defaultWriterPreset.formality) }
+    var writerLength by remember { mutableStateOf(defaultWriterPreset.length) }
+    var writerStructure by remember { mutableStateOf(defaultWriterPreset.structure) }
+    var writerCta by remember { mutableStateOf(defaultWriterPreset.cta) }
+    var writerExamples by remember { mutableStateOf(defaultWriterPreset.examples) }
+    var writerLanguage by remember { mutableStateOf("Indonesia") }
+    var writerInstruction by remember { mutableStateOf(defaultWriterPreset.instruction) }
+    var writerOutputType by remember { mutableStateOf(AiWriterOutputType.ARTICLE) }
+    var topicSuggestions by remember(editor.sessionId) { mutableStateOf<List<AiTopicSuggestion>>(emptyList()) }
+    var keywordSuggestions by remember(editor.sessionId) { mutableStateOf<List<AiKeywordSuggestion>>(emptyList()) }
+    var showAdvancedWriter by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.errorMessage, uiState.infoMessage) {
         val msg = uiState.errorMessage ?: uiState.infoMessage
@@ -341,11 +372,15 @@ fun EditorScreen(
                             onClick = {
                                 viewModel.clearAiComposeError()
                                 aiResult = null
+                                if (writerTopic.isBlank() && editor.title.isNotBlank()) {
+                                    writerTopic = editor.title.trim()
+                                }
+                                aiActiveTab = if (currentEffectiveContent.isNotBlank()) 1 else 0
                                 showAiDialog = true
                             },
                             enabled = !editor.isSaving
                         ) {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = "Asisten AI")
+                            Icon(Icons.Default.AutoAwesome, contentDescription = "AI Penulis & AI Editor")
                         }
                         TextButton(
                             onClick = { saveArticle(asDraft = true) },
@@ -746,9 +781,31 @@ fun EditorScreen(
         val liveTitle = editor.title.trim()
         val liveContent = if (isHtmlMode) editor.content else writerField.text
         val liveCharCount = liveContent.trim().length
-        val hasAnyInput = liveTitle.isNotEmpty() || liveContent.trim().isNotEmpty() || aiInstructionInput.trim().isNotEmpty()
-        val canRun = !uiState.isComposingAi && isAiConfigured && hasAnyInput
-        val canCopyPrompt = !uiState.isComposingAi && hasAnyInput
+        val selectedWriterPreset = AiWriterTools.presets.firstOrNull { it.key == writerPresetKey }
+            ?: AiWriterTools.presets.first()
+        val selectedToneLabel = AiWriterTools.tones.firstOrNull { it.first == writerTone }?.second ?: writerTone
+        val writerRequest = AiWriterRequest(
+            topic = writerTopic.trim(),
+            keyword = writerKeyword.trim(),
+            audience = writerAudience.trim(),
+            presetLabel = selectedWriterPreset.label,
+            tone = writerTone,
+            goal = writerGoal,
+            pov = writerPov,
+            formality = writerFormality,
+            length = writerLength,
+            language = writerLanguage.trim().ifBlank { "Indonesia" },
+            structure = writerStructure,
+            cta = writerCta,
+            examples = writerExamples,
+            contentType = writerContentType,
+            instruction = writerInstruction.trim(),
+            outputType = writerOutputType
+        )
+        val hasEditorInput = liveTitle.isNotEmpty() || liveContent.trim().isNotEmpty() || aiInstructionInput.trim().isNotEmpty()
+        val hasWriterInput = writerTopic.trim().isNotEmpty()
+        val canRun = !uiState.isComposingAi && isAiConfigured && if (aiActiveTab == 0) hasWriterInput else hasEditorInput
+        val canCopyPrompt = !uiState.isComposingAi && if (aiActiveTab == 0) hasWriterInput else hasEditorInput
 
         AlertDialog(
             onDismissRequest = {
@@ -763,12 +820,18 @@ fun EditorScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text("Asisten AI", style = MaterialTheme.typography.titleMedium)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (aiActiveTab == 0) "AI Penulis" else "AI Editor",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
                         Text(
                             text = "$activeModel • Output HTML",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     IconButton(onClick = {
@@ -784,236 +847,743 @@ fun EditorScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    // Header tab switcher: AI Penulis | AI Editor
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        shape = MaterialTheme.shapes.small,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "Judul: ${liveTitle.ifBlank { "(Belum ada judul)" }}",
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 2
-                            )
-                            Text(
-                                text = if (liveCharCount > 0) {
-                                    "Isi editor: $liveCharCount karakter (${if (isHtmlMode) "HTML" else "Teks"})"
-                                } else {
-                                    "Isi editor: masih kosong"
+                            FilterChip(
+                                selected = aiActiveTab == 0,
+                                onClick = {
+                                    aiActiveTab = 0
+                                    aiResult = null
+                                    viewModel.clearAiComposeError()
                                 },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                label = {
+                                    Text(
+                                        text = "AI Penulis",
+                                        modifier = Modifier.fillMaxWidth(),
+                                        maxLines = 1,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                },
+                                enabled = !uiState.isComposingAi,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = aiActiveTab == 1,
+                                onClick = {
+                                    aiActiveTab = 1
+                                    aiResult = null
+                                    viewModel.clearAiComposeError()
+                                },
+                                label = {
+                                    Text(
+                                        text = "AI Editor",
+                                        modifier = Modifier.fillMaxWidth(),
+                                        maxLines = 1,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                },
+                                enabled = !uiState.isComposingAi,
+                                modifier = Modifier.weight(1f)
                             )
                         }
                     }
 
                     if (!isAiConfigured) {
-                        Text(
-                            text = "API Key Gemini belum diisi. Ketuk ikon Pengaturan atau gunakan tombol Prompt.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "API Key Gemini belum diisi. Ketuk ikon Pengaturan atau gunakan tombol Prompt.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
                     }
                     if (!uiState.aiComposeError.isNullOrBlank()) {
-                        Text(
-                            text = uiState.aiComposeError.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-
-                    Text("Pilih Aksi", style = MaterialTheme.typography.labelMedium)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        EditorAiAction.entries.forEach { action ->
-                            FilterChip(
-                                selected = aiSelectedAction == action,
-                                onClick = {
-                                    aiSelectedAction = action
-                                    aiResult = null
-                                    viewModel.clearAiComposeError()
-                                },
-                                label = { Text(action.label) },
-                                enabled = !uiState.isComposingAi
-                            )
-                        }
-                    }
-                    Text(
-                        text = aiSelectedAction.shortHint,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    if (aiSelectedAction == EditorAiAction.TRANSLATE) {
-                        Text("Bahasa Tujuan", style = MaterialTheme.typography.labelMedium)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            EditorAiTools.translateLanguages.forEach { lang ->
-                                FilterChip(
-                                    selected = aiTargetLanguage.equals(lang, ignoreCase = true),
-                                    onClick = { aiTargetLanguage = lang },
-                                    label = { Text(lang) },
-                                    enabled = !uiState.isComposingAi
-                                )
-                            }
-                        }
-                        OutlinedTextField(
-                            value = aiTargetLanguage,
-                            onValueChange = { aiTargetLanguage = it },
-                            label = { Text("Atau tulis bahasa lain") },
-                            singleLine = true,
-                            enabled = !uiState.isComposingAi,
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth()
-                        )
+                        ) {
+                            Text(
+                                text = uiState.aiComposeError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
                     }
 
-                    if (aiSelectedAction == EditorAiAction.TONE) {
-                        Text("Nada Tulisan", style = MaterialTheme.typography.labelMedium)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    if (aiActiveTab == 0) {
+                        // ===== TAB 0: AI PENULIS =====
+                        // Card 1: Topik & Kata Kunci
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            EditorAiTools.toneOptions.forEach { tone ->
-                                FilterChip(
-                                    selected = aiTargetTone == tone,
-                                    onClick = { aiTargetTone = tone },
-                                    label = { Text(tone) },
-                                    enabled = !uiState.isComposingAi
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Topik & Kata Kunci",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                OutlinedTextField(
+                                    value = writerKeyword,
+                                    onValueChange = {
+                                        writerKeyword = it
+                                        topicSuggestions = emptyList()
+                                        keywordSuggestions = emptyList()
+                                        viewModel.clearAiComposeError()
+                                    },
+                                    label = { Text("Kata Kunci Utama (Opsional)") },
+                                    placeholder = { Text("Contoh: cara merawat hp android") },
+                                    singleLine = true,
+                                    enabled = !uiState.isComposingAi,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            keywordSuggestions = emptyList()
+                                            viewModel.suggestWriterTopics(
+                                                keyword = writerKeyword.trim(),
+                                                contentType = writerContentType,
+                                                language = writerLanguage.trim().ifBlank { "Indonesia" },
+                                                goal = writerGoal,
+                                                modelId = activeModel,
+                                                thinkingLevel = aiThinkingLevel
+                                            ) { list ->
+                                                topicSuggestions = list
+                                            }
+                                        },
+                                        enabled = !uiState.isComposingAi && isAiConfigured && writerKeyword.trim().isNotEmpty(),
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("Saran Topik", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            topicSuggestions = emptyList()
+                                            viewModel.suggestWriterKeywords(
+                                                keyword = writerKeyword.trim(),
+                                                language = writerLanguage.trim().ifBlank { "Indonesia" },
+                                                modelId = activeModel,
+                                                thinkingLevel = aiThinkingLevel
+                                            ) { list ->
+                                                keywordSuggestions = list
+                                            }
+                                        },
+                                        enabled = !uiState.isComposingAi && isAiConfigured && writerKeyword.trim().isNotEmpty(),
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                                    ) {
+                                        Text("Saran Kata Kunci", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    }
+                                }
+
+                                if (topicSuggestions.isNotEmpty()) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Saran Topik (${topicSuggestions.size})",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                TextButton(
+                                                    onClick = { topicSuggestions = emptyList() },
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                                ) { Text("Tutup", style = MaterialTheme.typography.labelSmall) }
+                                            }
+                                            topicSuggestions.forEach { item ->
+                                                Surface(
+                                                    onClick = {
+                                                        writerTopic = item.title
+                                                        topicSuggestions = emptyList()
+                                                        scope.launch { snackbarHostState.showSnackbar("Topik utama diisi dari saran AI.") }
+                                                    },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.surface,
+                                                    tonalElevation = 1.dp,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Column(modifier = Modifier.padding(8.dp)) {
+                                                        Text(
+                                                            text = item.title,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            fontWeight = FontWeight.Medium
+                                                        )
+                                                        if (item.hook.isNotBlank()) {
+                                                            Text(
+                                                                text = item.hook,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (keywordSuggestions.isNotEmpty()) {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Kata Kunci Ekor Panjang (${keywordSuggestions.size})",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                TextButton(
+                                                    onClick = { keywordSuggestions = emptyList() },
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                                ) { Text("Tutup", style = MaterialTheme.typography.labelSmall) }
+                                            }
+                                            keywordSuggestions.forEach { item ->
+                                                Surface(
+                                                    onClick = {
+                                                        writerKeyword = item.keyword
+                                                        keywordSuggestions = emptyList()
+                                                        scope.launch { snackbarHostState.showSnackbar("Kata kunci utama diisi dari saran AI.") }
+                                                    },
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = MaterialTheme.colorScheme.surface,
+                                                    tonalElevation = 1.dp,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = item.keyword,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            fontWeight = FontWeight.Medium,
+                                                            modifier = Modifier.weight(1f)
+                                                        )
+                                                        if (item.intent.isNotBlank()) {
+                                                            Spacer(modifier = Modifier.width(6.dp))
+                                                            Text(
+                                                                text = item.intent,
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.primary
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = writerTopic,
+                                    onValueChange = {
+                                        writerTopic = it
+                                        viewModel.clearAiComposeError()
+                                    },
+                                    label = { Text("Topik Utama *") },
+                                    placeholder = { Text("Contoh: Tips merawat HP Android agar tetap awet") },
+                                    singleLine = false,
+                                    maxLines = 2,
+                                    enabled = !uiState.isComposingAi,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                OutlinedTextField(
+                                    value = writerAudience,
+                                    onValueChange = { writerAudience = it },
+                                    label = { Text("Audiens Target (Opsional)") },
+                                    placeholder = { Text("Contoh: pemula, pelajar, pengguna harian") },
+                                    singleLine = true,
+                                    enabled = !uiState.isComposingAi,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         }
-                    }
 
-                    OutlinedTextField(
-                        value = aiInstructionInput,
-                        onValueChange = {
-                            aiInstructionInput = it
-                            viewModel.clearAiComposeError()
-                        },
-                        label = {
-                            Text(
-                                if (aiSelectedAction == EditorAiAction.CUSTOM) {
-                                    "Instruksi untuk AI"
-                                } else {
-                                    "Instruksi Tambahan (Opsional)"
-                                }
-                            )
-                        },
-                        placeholder = { Text("Contoh: pertahankan istilah teknis, tambahkan kesimpulan singkat") },
-                        maxLines = 3,
-                        enabled = !uiState.isComposingAi,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Text("Penalaran", style = MaterialTheme.typography.labelMedium)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ThinkingLevel.entries.forEach { level ->
-                            FilterChip(
-                                selected = aiThinkingLevel == level,
-                                onClick = { aiThinkingLevel = level },
-                                label = { Text(level.label) },
-                                enabled = !uiState.isComposingAi
-                            )
-                        }
-                    }
-
-                    if (uiState.isComposingAi) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        // Card 2: Gaya & Format (Dropdown rapi)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                            Text("Memproses dengan Gemini…", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Gaya & Format",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                CompactDropdownField(
+                                    label = "Preset Gaya",
+                                    selectedText = selectedWriterPreset.label,
+                                    options = AiWriterTools.presets.map { it.label },
+                                    enabled = !uiState.isComposingAi,
+                                    onSelect = { chosenLabel ->
+                                        val preset = AiWriterTools.presets.firstOrNull { it.label == chosenLabel }
+                                            ?: return@CompactDropdownField
+                                        writerPresetKey = preset.key
+                                        writerTone = preset.tone
+                                        writerGoal = preset.goal
+                                        writerPov = preset.pov
+                                        writerFormality = preset.formality
+                                        writerLength = preset.length
+                                        writerStructure = preset.structure
+                                        writerCta = preset.cta
+                                        writerExamples = preset.examples
+                                        writerContentType = preset.contentType
+                                        writerInstruction = preset.instruction
+                                        aiResult = null
+                                        viewModel.clearAiComposeError()
+                                    }
+                                )
+                                CompactDropdownField(
+                                    label = "Jenis Konten",
+                                    selectedText = writerContentType,
+                                    options = AiWriterTools.contentTypes,
+                                    enabled = !uiState.isComposingAi,
+                                    onSelect = { writerContentType = it }
+                                )
+                                CompactDropdownField(
+                                    label = "Nada Tulisan",
+                                    selectedText = selectedToneLabel,
+                                    options = AiWriterTools.tones.map { it.second },
+                                    enabled = !uiState.isComposingAi,
+                                    onSelect = { chosenLabel ->
+                                        AiWriterTools.tones.firstOrNull { it.second == chosenLabel }?.let {
+                                            writerTone = it.first
+                                        }
+                                    }
+                                )
+                                CompactDropdownField(
+                                    label = "Panjang Artikel",
+                                    selectedText = writerLength,
+                                    options = AiWriterTools.lengths,
+                                    enabled = !uiState.isComposingAi,
+                                    onSelect = { writerLength = it }
+                                )
 
-                    aiResult?.let { res ->
-                        if (res.action.isTitleList && res.titleSuggestions.isNotEmpty()) {
-                            Text(
-                                text = "Pilih salah satu judul:",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            res.titleSuggestions.forEach { suggestion ->
-                                OutlinedButton(
-                                    onClick = {
-                                        viewModel.updateEditorTitle(suggestion)
-                                        showAiDialog = false
-                                        scope.launch { snackbarHostState.showSnackbar("Judul postingan diperbarui.") }
-                                    },
+                                Text("Mode Output", style = MaterialTheme.typography.labelMedium)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AiWriterOutputType.entries.forEach { mode ->
+                                        FilterChip(
+                                            selected = writerOutputType == mode,
+                                            onClick = {
+                                                writerOutputType = mode
+                                                aiResult = null
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = mode.label,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                                )
+                                            },
+                                            enabled = !uiState.isComposingAi,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Card 3: Opsi Lanjutan (Collapsible)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Surface(
+                                    onClick = { showAdvancedWriter = !showAdvancedWriter },
+                                    color = androidx.compose.ui.graphics.Color.Transparent,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = suggestion,
-                                        style = MaterialTheme.typography.bodySmall,
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text(
+                                                text = "Opsi Lanjutan",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(
+                                                text = "Bahasa: $writerLanguage" + if (writerInstruction.isNotBlank()) " • Ada instruksi khusus" else "",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = if (showAdvancedWriter) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                            contentDescription = if (showAdvancedWriter) "Tutup opsi lanjutan" else "Buka opsi lanjutan"
+                                        )
+                                    }
+                                }
+                                if (showAdvancedWriter) {
+                                    OutlinedTextField(
+                                        value = writerLanguage,
+                                        onValueChange = { writerLanguage = it },
+                                        label = { Text("Bahasa Output") },
+                                        singleLine = true,
+                                        enabled = !uiState.isComposingAi,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OutlinedTextField(
+                                        value = writerInstruction,
+                                        onValueChange = { writerInstruction = it },
+                                        label = { Text("Instruksi Tambahan (Opsional)") },
+                                        placeholder = { Text("Contoh: sertakan contoh kasus lokal dan FAQ singkat") },
+                                        maxLines = 3,
+                                        enabled = !uiState.isComposingAi,
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 }
                             }
-                        } else if (res.htmlContent.isNotBlank()) {
+                        }
+                    } else {
+                        // ===== TAB 1: AI EDITOR =====
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Sumber Editor Aktif",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Judul: ${liveTitle.ifBlank { "(Belum ada judul)" }}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 2
+                                )
+                                Text(
+                                    text = if (liveCharCount > 0) {
+                                        "Isi editor: $liveCharCount karakter (${if (isHtmlMode) "HTML" else "Teks"})"
+                                    } else {
+                                        "Isi editor: masih kosong"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Aksi Penyuntingan",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                CompactDropdownField(
+                                    label = "Pilih Aksi AI",
+                                    selectedText = aiSelectedAction.label,
+                                    options = EditorAiAction.entries.map { it.label },
+                                    enabled = !uiState.isComposingAi,
+                                    onSelect = { chosenLabel ->
+                                        EditorAiAction.entries.firstOrNull { it.label == chosenLabel }?.let { action ->
+                                            aiSelectedAction = action
+                                            aiResult = null
+                                            viewModel.clearAiComposeError()
+                                        }
+                                    }
+                                )
+                                Text(
+                                    text = aiSelectedAction.shortHint,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                if (aiSelectedAction == EditorAiAction.TRANSLATE) {
+                                    CompactDropdownField(
+                                        label = "Bahasa Tujuan",
+                                        selectedText = aiTargetLanguage.ifBlank { "Indonesia" },
+                                        options = EditorAiTools.translateLanguages,
+                                        enabled = !uiState.isComposingAi,
+                                        onSelect = { aiTargetLanguage = it }
+                                    )
+                                    OutlinedTextField(
+                                        value = aiTargetLanguage,
+                                        onValueChange = { aiTargetLanguage = it },
+                                        label = { Text("Atau tulis bahasa lain") },
+                                        singleLine = true,
+                                        enabled = !uiState.isComposingAi,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+
+                                if (aiSelectedAction == EditorAiAction.TONE) {
+                                    CompactDropdownField(
+                                        label = "Nada Tulisan",
+                                        selectedText = aiTargetTone,
+                                        options = EditorAiTools.toneOptions,
+                                        enabled = !uiState.isComposingAi,
+                                        onSelect = { aiTargetTone = it }
+                                    )
+                                }
+
+                                OutlinedTextField(
+                                    value = aiInstructionInput,
+                                    onValueChange = {
+                                        aiInstructionInput = it
+                                        viewModel.clearAiComposeError()
+                                    },
+                                    label = {
+                                        Text(
+                                            if (aiSelectedAction == EditorAiAction.CUSTOM) {
+                                                "Instruksi untuk AI"
+                                            } else {
+                                                "Instruksi Tambahan (Opsional)"
+                                            }
+                                        )
+                                    },
+                                    placeholder = { Text("Contoh: pertahankan istilah teknis, tambahkan kesimpulan singkat") },
+                                    maxLines = 3,
+                                    enabled = !uiState.isComposingAi,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+
+                    // Penalaran (symmetrical 3-column selector)
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             Text(
-                                text = "Pratinjau Hasil HTML",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "Penalaran Gemini",
+                                style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
-                            )
-                            OutlinedTextField(
-                                value = res.htmlContent,
-                                onValueChange = {},
-                                readOnly = true,
-                                minLines = 3,
-                                maxLines = 6,
-                                modifier = Modifier.fillMaxWidth()
                             )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                OutlinedButton(
-                                    onClick = {
-                                        clipboard.setText(AnnotatedString(res.htmlContent))
-                                        scope.launch { snackbarHostState.showSnackbar("HTML hasil AI disalin.") }
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Salin") }
-                                OutlinedButton(
-                                    onClick = {
-                                        val combined = if (liveContent.isBlank()) {
-                                            res.htmlContent
-                                        } else {
-                                            "$liveContent\n\n${res.htmlContent}"
+                                ThinkingLevel.entries.forEach { level ->
+                                    FilterChip(
+                                        selected = aiThinkingLevel == level,
+                                        onClick = { aiThinkingLevel = level },
+                                        label = {
+                                            Text(
+                                                text = level.label,
+                                                modifier = Modifier.fillMaxWidth(),
+                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                                maxLines = 1
+                                            )
+                                        },
+                                        enabled = !uiState.isComposingAi,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (uiState.isComposingAi) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text("Memproses dengan Gemini…", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+
+                    aiResult?.let { res ->
+                        if (aiActiveTab == 1 && res.action.isTitleList && res.titleSuggestions.isNotEmpty()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Pilih Salah Satu Judul",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    res.titleSuggestions.forEach { suggestion ->
+                                        Surface(
+                                            onClick = {
+                                                viewModel.updateEditorTitle(suggestion)
+                                                showAiDialog = false
+                                                scope.launch { snackbarHostState.showSnackbar("Judul postingan diperbarui.") }
+                                            },
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            tonalElevation = 1.dp,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = suggestion,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                modifier = Modifier.padding(10.dp)
+                                            )
                                         }
-                                        viewModel.applyHtmlFromHtmlEditor(combined)
-                                        showAiDialog = false
-                                        scope.launch { snackbarHostState.showSnackbar("Hasil HTML ditambahkan ke editor.") }
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Tambah") }
-                                Button(
-                                    onClick = {
-                                        viewModel.applyHtmlFromHtmlEditor(res.htmlContent)
-                                        showAiDialog = false
-                                        scope.launch { snackbarHostState.showSnackbar("Isi editor diperbarui ke HTML hasil AI.") }
-                                    },
-                                    modifier = Modifier.weight(1f)
-                                ) { Text("Ganti") }
+                                    }
+                                }
+                            }
+                        } else if (res.htmlContent.isNotBlank()) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Pratinjau Hasil HTML",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    OutlinedTextField(
+                                        value = res.htmlContent,
+                                        onValueChange = {},
+                                        readOnly = true,
+                                        minLines = 4,
+                                        maxLines = 7,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(res.htmlContent))
+                                                scope.launch { snackbarHostState.showSnackbar("HTML hasil AI disalin.") }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                                        ) { Text("Salin", maxLines = 1) }
+                                        OutlinedButton(
+                                            onClick = {
+                                                if (aiActiveTab == 0 && liveTitle.isBlank() && writerTopic.isNotBlank()) {
+                                                    viewModel.updateEditorTitle(writerTopic.trim())
+                                                }
+                                                val combined = if (liveContent.isBlank()) {
+                                                    res.htmlContent
+                                                } else {
+                                                    val baseHtml = if (!isHtmlMode && !HtmlFormatter.containsHtmlTags(liveContent)) {
+                                                        HtmlFormatter.plainTextToHtml(liveContent)
+                                                    } else {
+                                                        liveContent
+                                                    }
+                                                    "$baseHtml\n\n${res.htmlContent}"
+                                                }
+                                                viewModel.applyHtmlFromHtmlEditor(combined)
+                                                showAiDialog = false
+                                                scope.launch { snackbarHostState.showSnackbar("Hasil HTML ditambahkan ke editor.") }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                                        ) { Text("Tambah", maxLines = 1) }
+                                        Button(
+                                            onClick = {
+                                                if (aiActiveTab == 0 && liveTitle.isBlank() && writerTopic.isNotBlank()) {
+                                                    viewModel.updateEditorTitle(writerTopic.trim())
+                                                }
+                                                viewModel.applyHtmlFromHtmlEditor(res.htmlContent)
+                                                showAiDialog = false
+                                                scope.launch { snackbarHostState.showSnackbar("Isi editor diperbarui ke HTML hasil AI.") }
+                                            },
+                                            modifier = Modifier.weight(1f),
+                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                                        ) { Text("Ganti", maxLines = 1) }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1023,36 +1593,57 @@ fun EditorScreen(
                 Button(
                     onClick = {
                         aiResult = null
-                        viewModel.runEditorAiAction(
-                            action = aiSelectedAction,
-                            currentTitle = liveTitle,
-                            sourceText = liveContent,
-                            modelId = activeModel,
-                            thinkingLevel = aiThinkingLevel,
-                            targetLanguage = aiTargetLanguage,
-                            targetTone = aiTargetTone,
-                            customInstruction = aiInstructionInput
-                        ) { res ->
-                            aiResult = res
+                        if (aiActiveTab == 0) {
+                            viewModel.runWriterAiAction(
+                                request = writerRequest,
+                                modelId = activeModel,
+                                thinkingLevel = aiThinkingLevel
+                            ) { res ->
+                                aiResult = res
+                            }
+                        } else {
+                            viewModel.runEditorAiAction(
+                                action = aiSelectedAction,
+                                currentTitle = liveTitle,
+                                sourceText = liveContent,
+                                modelId = activeModel,
+                                thinkingLevel = aiThinkingLevel,
+                                targetLanguage = aiTargetLanguage,
+                                targetTone = aiTargetTone,
+                                customInstruction = aiInstructionInput
+                            ) { res ->
+                                aiResult = res
+                            }
                         }
                     },
                     enabled = canRun
                 ) {
-                    Text(if (aiResult == null) "Proses AI" else "Ulangi")
+                    val label = if (aiResult != null) {
+                        "Ulangi"
+                    } else if (aiActiveTab == 0) {
+                        if (writerOutputType == AiWriterOutputType.OUTLINE) "Buat Outline" else "Buat Artikel"
+                    } else {
+                        "Proses AI"
+                    }
+                    Text(label)
                 }
             },
             dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     TextButton(
                         onClick = {
-                            val prompt = viewModel.buildEditorAiPrompt(
-                                action = aiSelectedAction,
-                                currentTitle = liveTitle,
-                                sourceText = liveContent,
-                                targetLanguage = aiTargetLanguage,
-                                targetTone = aiTargetTone,
-                                customInstruction = aiInstructionInput
-                            )
+                            val prompt = if (aiActiveTab == 0) {
+                                viewModel.buildWriterAiPrompt(writerRequest)
+                            } else {
+                                viewModel.buildEditorAiPrompt(
+                                    action = aiSelectedAction,
+                                    currentTitle = liveTitle,
+                                    sourceText = liveContent,
+                                    targetLanguage = aiTargetLanguage,
+                                    targetTone = aiTargetTone,
+                                    customInstruction = aiInstructionInput
+                                )
+                            }
                             clipboard.setText(AnnotatedString(prompt))
                             scope.launch { snackbarHostState.showSnackbar("Prompt disalin ke papan klip.") }
                         },
@@ -1074,5 +1665,50 @@ fun EditorScreen(
                 }
             }
         )
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CompactDropdownField(
+    label: String,
+    selectedText: String,
+    options: List<String>,
+    enabled: Boolean,
+    onSelect: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { if (enabled) expanded = !expanded },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        OutlinedTextField(
+            value = selectedText,
+            onValueChange = {},
+            readOnly = true,
+            enabled = enabled,
+            singleLine = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = enabled)
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    onClick = {
+                        onSelect(option)
+                        expanded = false
+                    }
+                )
+            }
+        }
     }
 }

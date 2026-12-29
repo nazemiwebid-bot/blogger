@@ -36,7 +36,7 @@ object ImageUploadHelper {
     private const val MEDIA_FOLDER_NAME = "Ultra Blogger Media"
     private const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
     private const val MAX_RAW_BYTES = 10 * 1024 * 1024 // 10 MB
-    private const val LOSSLESS_THRESHOLD_BYTES = 1 * 1024 * 1024L // 1 MB
+    private const val LOSSLESS_THRESHOLD_BYTES = 500 * 1024L // 500 KB
     private const val MAX_SHORT_SIDE_PX = 1080
     private const val MAX_LONG_SIDE_PX = 1920
     private const val WEBP_QUALITY = 90
@@ -403,7 +403,7 @@ object ImageUploadHelper {
         }
 
         val rawSizeBytes = queryFileSizeBytes(context, uri)
-        val useLossless = rawSizeBytes in 1L until LOSSLESS_THRESHOLD_BYTES
+        val useLossless = rawSizeBytes in 1L..LOSSLESS_THRESHOLD_BYTES
 
         return try {
             val out = ByteArrayOutputStream()

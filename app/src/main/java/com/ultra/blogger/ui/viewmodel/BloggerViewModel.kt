@@ -15,6 +15,10 @@ import com.ultra.blogger.data.model.Post
 import com.ultra.blogger.data.repository.BloggerRepository
 import com.ultra.blogger.util.AiComposerClient
 import com.ultra.blogger.util.AiModelOption
+import com.ultra.blogger.util.AiKeywordSuggestion
+import com.ultra.blogger.util.AiTopicSuggestion
+import com.ultra.blogger.util.AiWriterRequest
+import com.ultra.blogger.util.AiWriterTools
 import com.ultra.blogger.util.EditorAiAction
 import com.ultra.blogger.util.EditorAiResult
 import com.ultra.blogger.util.EditorAiTools
@@ -1571,6 +1575,144 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     it.copy(
                         isComposingAi = false,
                         aiComposeError = err.localizedMessage ?: "Gagal memproses teks dengan Gemini."
+                    )
+                }
+            }
+        }
+    }
+
+    fun buildWriterAiPrompt(request: AiWriterRequest): String {
+        return AiWriterTools.buildPrompt(request)
+    }
+
+    fun runWriterAiAction(
+        request: AiWriterRequest,
+        modelId: String,
+        thinkingLevel: ThinkingLevel,
+        onResult: (EditorAiResult) -> Unit
+    ) {
+        if (request.topic.trim().isEmpty()) {
+            _uiState.update { it.copy(aiComposeError = "Topik utama wajib diisi untuk AI Penulis.") }
+            return
+        }
+        val settings = _uiState.value.aiSettings
+        val apiKey = settings.activeApiKey().trim()
+        if (apiKey.isEmpty()) {
+            _uiState.update { it.copy(aiComposeError = "API Key Google Gemini belum diisi di Pengaturan AI.") }
+            return
+        }
+        val resolvedModel = modelId.trim().ifBlank { settings.activeModel().ifBlank { AiComposerClient.DEFAULT_MODEL } }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isComposingAi = true, aiComposeError = null) }
+            val result = AiComposerClient.runWriterAction(
+                apiKey = apiKey,
+                model = resolvedModel,
+                request = request,
+                thinkingLevel = thinkingLevel
+            )
+            result.onSuccess { res ->
+                _uiState.update {
+                    it.copy(
+                        isComposingAi = false,
+                        aiComposeError = null,
+                        lastAiPrompt = res.usedPrompt
+                    )
+                }
+                onResult(res)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isComposingAi = false,
+                        aiComposeError = err.localizedMessage ?: "Gagal menulis artikel dengan Gemini."
+                    )
+                }
+            }
+        }
+    }
+
+    fun suggestWriterTopics(
+        keyword: String,
+        contentType: String,
+        language: String,
+        goal: String,
+        modelId: String,
+        thinkingLevel: ThinkingLevel,
+        onResult: (List<AiTopicSuggestion>) -> Unit
+    ) {
+        if (keyword.trim().isEmpty()) {
+            _uiState.update { it.copy(aiComposeError = "Kata kunci utama wajib diisi untuk saran topik.") }
+            return
+        }
+        val settings = _uiState.value.aiSettings
+        val apiKey = settings.activeApiKey().trim()
+        if (apiKey.isEmpty()) {
+            _uiState.update { it.copy(aiComposeError = "API Key Google Gemini belum diisi di Pengaturan AI.") }
+            return
+        }
+        val resolvedModel = modelId.trim().ifBlank { settings.activeModel().ifBlank { AiComposerClient.DEFAULT_MODEL } }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isComposingAi = true, aiComposeError = null) }
+            val result = AiComposerClient.suggestTopics(
+                apiKey = apiKey,
+                model = resolvedModel,
+                keyword = keyword,
+                contentType = contentType,
+                language = language,
+                goal = goal,
+                thinkingLevel = thinkingLevel
+            )
+            result.onSuccess { list ->
+                _uiState.update { it.copy(isComposingAi = false, aiComposeError = null) }
+                onResult(list)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isComposingAi = false,
+                        aiComposeError = ErrorMapper.toUserMessage(err, "Gagal mengambil saran topik.")
+                    )
+                }
+            }
+        }
+    }
+
+    fun suggestWriterKeywords(
+        keyword: String,
+        language: String,
+        modelId: String,
+        thinkingLevel: ThinkingLevel,
+        onResult: (List<AiKeywordSuggestion>) -> Unit
+    ) {
+        if (keyword.trim().isEmpty()) {
+            _uiState.update { it.copy(aiComposeError = "Kata kunci utama wajib diisi untuk saran kata kunci.") }
+            return
+        }
+        val settings = _uiState.value.aiSettings
+        val apiKey = settings.activeApiKey().trim()
+        if (apiKey.isEmpty()) {
+            _uiState.update { it.copy(aiComposeError = "API Key Google Gemini belum diisi di Pengaturan AI.") }
+            return
+        }
+        val resolvedModel = modelId.trim().ifBlank { settings.activeModel().ifBlank { AiComposerClient.DEFAULT_MODEL } }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isComposingAi = true, aiComposeError = null) }
+            val result = AiComposerClient.suggestKeywords(
+                apiKey = apiKey,
+                model = resolvedModel,
+                keyword = keyword,
+                language = language,
+                thinkingLevel = thinkingLevel
+            )
+            result.onSuccess { list ->
+                _uiState.update { it.copy(isComposingAi = false, aiComposeError = null) }
+                onResult(list)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isComposingAi = false,
+                        aiComposeError = ErrorMapper.toUserMessage(err, "Gagal mengambil saran kata kunci.")
                     )
                 }
             }

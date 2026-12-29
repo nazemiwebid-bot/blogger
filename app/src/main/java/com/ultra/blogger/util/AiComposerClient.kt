@@ -99,6 +99,44 @@ object AiComposerClient {
         }
     }
 
+    suspend fun runWriterAction(
+        apiKey: String,
+        model: String,
+        request: AiWriterRequest,
+        thinkingLevel: ThinkingLevel = ThinkingLevel.MEDIUM
+    ): Result<EditorAiResult> = withContext(Dispatchers.IO) {
+        try {
+            val cleanKey = apiKey.trim()
+            if (cleanKey.isEmpty()) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("API Key Google Gemini belum diisi di Pengaturan AI.")
+                )
+            }
+            if (request.topic.trim().isEmpty()) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("Topik utama wajib diisi untuk AI Penulis.")
+                )
+            }
+            val resolvedModel = model.trim().ifBlank { DEFAULT_MODEL }
+            val prompt = AiWriterTools.buildPrompt(request)
+            val rawOutput = callGemini(
+                apiKey = cleanKey,
+                model = resolvedModel,
+                prompt = prompt,
+                thinkingLevel = thinkingLevel
+            )
+            extractEditorResult(
+                action = EditorAiAction.CUSTOM,
+                fullText = rawOutput,
+                usedPrompt = prompt
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun fetchAvailableModels(apiKey: String): Result<List<AiModelOption>> =
         withContext(Dispatchers.IO) {
             try {
@@ -255,7 +293,7 @@ object AiComposerClient {
         val parts = firstCandidate?.optJSONObject("content")?.optJSONArray("parts")
             ?: error(
                 if (finishReason == "MAX_TOKENS") {
-                    "Batas token habis sebelum jawaban selesai (MAX_TOKENS). Coba nonaktifkan Reasoning atau pilih model lebih ringan."
+                    "Batas token habis sebelum jawaban selesai (MAX_TOKENS). Coba turunkan Penalaran ke Low atau pilih model lebih ringan."
                 } else {
                     "Respons Gemini tidak berisi teks (finishReason: ${finishReason.ifBlank { "unknown" }})."
                 }
@@ -268,7 +306,7 @@ object AiComposerClient {
         }
         return sb.toString().trim().ifBlank {
             if (finishReason == "MAX_TOKENS") {
-                error("Batas token habis saat proses berpikir (MAX_TOKENS). Coba nonaktifkan Reasoning atau pilih model lebih ringan.")
+                error("Batas token habis saat proses berpikir (MAX_TOKENS). Coba turunkan Penalaran ke Low atau pilih model lebih ringan.")
             } else {
                 error("Respons Gemini kosong.")
             }
@@ -286,6 +324,96 @@ object AiComposerClient {
             categories.forEach { cat ->
                 put(JSONObject().put("category", cat).put("threshold", "BLOCK_NONE"))
             }
+        }
+    }
+
+    suspend fun suggestTopics(
+        apiKey: String,
+        model: String,
+        keyword: String,
+        contentType: String = "Umum",
+        language: String = "Indonesia",
+        goal: String = "",
+        thinkingLevel: ThinkingLevel = ThinkingLevel.MEDIUM
+    ): Result<List<AiTopicSuggestion>> = withContext(Dispatchers.IO) {
+        try {
+            val cleanKey = apiKey.trim()
+            if (cleanKey.isEmpty()) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("API Key Google Gemini belum diisi di Pengaturan AI.")
+                )
+            }
+            if (keyword.trim().isEmpty()) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("Kata kunci wajib diisi untuk saran topik.")
+                )
+            }
+            val resolvedModel = model.trim().ifBlank { DEFAULT_MODEL }
+            val prompt = AiWriterTools.buildTopicSuggestionsPrompt(
+                keyword = keyword,
+                contentType = contentType,
+                language = language,
+                goal = goal
+            )
+            val rawOutput = callGemini(
+                apiKey = cleanKey,
+                model = resolvedModel,
+                prompt = prompt,
+                thinkingLevel = thinkingLevel
+            )
+            val topics = AiWriterTools.parseTopicSuggestions(rawOutput)
+            if (topics.isEmpty()) {
+                Result.failure(IllegalStateException("Respons AI untuk saran topik tidak valid."))
+            } else {
+                Result.success(topics)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun suggestKeywords(
+        apiKey: String,
+        model: String,
+        keyword: String,
+        language: String = "Indonesia",
+        thinkingLevel: ThinkingLevel = ThinkingLevel.MEDIUM
+    ): Result<List<AiKeywordSuggestion>> = withContext(Dispatchers.IO) {
+        try {
+            val cleanKey = apiKey.trim()
+            if (cleanKey.isEmpty()) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("API Key Google Gemini belum diisi di Pengaturan AI.")
+                )
+            }
+            if (keyword.trim().isEmpty()) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("Kata kunci wajib diisi untuk saran kata kunci.")
+                )
+            }
+            val resolvedModel = model.trim().ifBlank { DEFAULT_MODEL }
+            val prompt = AiWriterTools.buildKeywordSuggestionsPrompt(
+                keyword = keyword,
+                language = language
+            )
+            val rawOutput = callGemini(
+                apiKey = cleanKey,
+                model = resolvedModel,
+                prompt = prompt,
+                thinkingLevel = thinkingLevel
+            )
+            val keywords = AiWriterTools.parseKeywordSuggestions(rawOutput)
+            if (keywords.isEmpty()) {
+                Result.failure(IllegalStateException("Respons AI untuk saran kata kunci tidak valid."))
+            } else {
+                Result.success(keywords)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 

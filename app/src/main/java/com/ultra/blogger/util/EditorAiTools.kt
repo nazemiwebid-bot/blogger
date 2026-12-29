@@ -39,10 +39,10 @@ object EditorAiTools {
     val toneOptions = listOf("Santai", "Profesional", "Ramah", "Persuasif", "Informatif")
 
     private const val HTML_OUTPUT_RULE =
-        "OUTPUT FORMAT: Return ONLY clean, Blogger-ready HTML fragment (<p>, <h2>, <h3>, <ul>, <ol>, <li>, <strong>, <em>, <blockquote>, <a>, <img>, <figure>). " +
-            "Preserve any existing <img>, <figure>, and <a href> elements intact. " +
-            "Do NOT include <!DOCTYPE>, <html>, <head>, <body>, or <h1> tags. " +
-            "Do NOT add introductory remarks, explanations, or markdown code fences (```html)."
+        "FORMAT OUTPUT: Kembalikan HANYA potongan HTML bersih yang siap ditempel ke Blogger (<p>, <h2>, <h3>, <ul>, <ol>, <li>, <strong>, <em>, <blockquote>, <a>, <img>, <figure>). " +
+            "Pertahankan semua elemen <img>, <figure>, dan <a href> yang sudah ada secara utuh. " +
+            "Jangan sertakan tag <!DOCTYPE>, <html>, <head>, <body>, atau <h1>. " +
+            "Jangan tambahkan kalimat pengantar, penjelasan, atau blok kode markdown (```html)."
 
     fun buildPrompt(
         action: EditorAiAction,
@@ -56,49 +56,49 @@ object EditorAiTools {
         val cleanSource = sourceText.trim()
         val extra = customInstruction.trim()
         val extraBlock = if (extra.isNotEmpty() && action != EditorAiAction.CUSTOM) {
-            "\n\nADDITIONAL INSTRUCTION:\n$extra"
+            "\n\nINSTRUKSI TAMBAHAN:\n$extra"
         } else {
             ""
         }
 
         val instruction = when (action) {
             EditorAiAction.POLISH ->
-                "You are a senior blog editor. Proofread and polish the post content below in its original language. Fix spelling, grammar, punctuation, and sentence flow while preserving all facts, meaning, links, and images. $HTML_OUTPUT_RULE"
+                "Anda adalah editor blog senior. Koreksi dan rapikan isi postingan di bawah ini dalam bahasa aslinya. Perbaiki ejaan, tata bahasa, tanda baca, dan alur kalimat dengan tetap menjaga seluruh fakta, makna, tautan, dan gambar. $HTML_OUTPUT_RULE"
 
             EditorAiAction.REWRITE ->
-                "You are a senior blog editor. Rewrite the post content below in its original language so it reads fresh, natural, clear, and engaging while keeping every original fact, link, and image intact. $HTML_OUTPUT_RULE"
+                "Anda adalah editor blog senior. Tulis ulang isi postingan di bawah ini dalam bahasa aslinya agar terdengar segar, natural, jelas, dan menarik dengan tetap mempertahankan semua fakta asli, tautan, dan gambar secara utuh. $HTML_OUTPUT_RULE"
 
             EditorAiAction.EXPAND ->
-                "You are a senior blog editor. Expand the draft or outline below in its original language into clear, well-structured, informative blog sections with <h2>/<h3> subheadings and <p> paragraphs, without inventing false statistics or fake quotes. $HTML_OUTPUT_RULE"
+                "Anda adalah editor blog senior. Kembangkan draf atau kerangka di bawah ini dalam bahasa aslinya menjadi bagian artikel blog yang jelas, terstruktur rapi, dan informatif dengan subjudul <h2>/<h3> serta paragraf <p>, tanpa mengarang statistik atau kutipan palsu. $HTML_OUTPUT_RULE"
 
             EditorAiAction.SUMMARIZE ->
-                "You are a senior blog editor. Summarize the post content below in its original language into a concise, accurate, easy-to-read version preserving the key points. $HTML_OUTPUT_RULE"
+                "Anda adalah editor blog senior. Ringkas isi postingan di bawah ini dalam bahasa aslinya menjadi versi yang singkat, akurat, dan mudah dibaca dengan mempertahankan poin-poin utamanya. $HTML_OUTPUT_RULE"
 
             EditorAiAction.SEO_OPTIMIZE ->
-                "You are an SEO-savvy blog editor. Improve the structure and readability of the post content below in its original language: strengthen the opening <p> paragraph, break long walls of text into concise paragraphs, and add clear <h2>/<h3> subheadings where helpful. Preserve all original facts, meaning, links, and images. $HTML_OUTPUT_RULE"
+                "Anda adalah editor blog yang paham SEO. Tingkatkan struktur dan keterbacaan isi postingan di bawah ini dalam bahasa aslinya: perkuat paragraf pembuka <p>, pecah paragraf yang terlalu panjang menjadi lebih ringkas, dan tambahkan subjudul <h2>/<h3> yang jelas bila membantu. Pertahankan seluruh fakta asli, makna, tautan, dan gambar. $HTML_OUTPUT_RULE"
 
             EditorAiAction.GENERATE_TITLES ->
-                "You are a senior blog editor. Based on the current title and post content below, suggest exactly 5 compelling, clear, SEO-friendly titles in the same language as the post. Output ONLY the 5 titles, one per line, without numbering, bullets, HTML tags, or quotes."
+                "Anda adalah editor blog senior. Berdasarkan judul dan isi postingan di bawah ini, berikan tepat 5 rekomendasi judul yang menarik, jelas, dan ramah SEO dalam bahasa yang sama dengan postingan. Keluarkan HANYA 5 judul tersebut, satu per baris, tanpa penomoran, bullet, tag HTML, atau tanda kutip."
 
             EditorAiAction.TRANSLATE -> {
                 val lang = targetLanguage.trim().ifBlank { "Indonesia" }
-                "You are a fluent native translator and blog editor. Translate the post content below naturally into $lang. Keep all meaning, names, numbers, links, images, and HTML structure intact. $HTML_OUTPUT_RULE"
+                "Anda adalah penerjemah asli yang fasih sekaligus editor blog. Terjemahkan isi postingan di bawah ini secara alami ke dalam bahasa $lang. Pertahankan seluruh makna, nama, angka, tautan, gambar, dan struktur HTML secara utuh. $HTML_OUTPUT_RULE"
             }
 
             EditorAiAction.TONE -> {
                 val tone = targetTone.trim().ifBlank { "Santai" }
-                "You are a senior blog editor. Rewrite the post content below in its original language using a $tone tone while preserving all facts, meaning, links, and images. $HTML_OUTPUT_RULE"
+                "Anda adalah editor blog senior. Tulis ulang isi postingan di bawah ini dalam bahasa aslinya dengan nada $tone sambil mempertahankan seluruh fakta, makna, tautan, dan gambar. $HTML_OUTPUT_RULE"
             }
 
             EditorAiAction.CUSTOM -> {
-                val cmd = extra.ifBlank { "Improve the clarity and readability of the post content below." }
-                "You are a helpful, experienced blog editor assistant. Follow this instruction carefully: $cmd\n\n$HTML_OUTPUT_RULE"
+                val cmd = extra.ifBlank { "Tingkatkan kejelasan dan keterbacaan isi postingan di bawah ini." }
+                "Anda adalah asisten editor blog yang berpengalaman. Ikuti instruksi ini dengan cermat: $cmd\n\n$HTML_OUTPUT_RULE"
             }
         }
 
         val inputParts = buildList {
-            if (cleanTitle.isNotEmpty()) add("CURRENT TITLE:\n$cleanTitle")
-            if (cleanSource.isNotEmpty()) add("CURRENT POST CONTENT:\n$cleanSource")
+            if (cleanTitle.isNotEmpty()) add("JUDUL SAAT INI:\n$cleanTitle")
+            if (cleanSource.isNotEmpty()) add("ISI POSTINGAN SAAT INI:\n$cleanSource")
         }
         return if (inputParts.isEmpty()) {
             instruction + extraBlock
