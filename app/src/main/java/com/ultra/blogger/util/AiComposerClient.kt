@@ -55,6 +55,7 @@ object AiComposerClient {
         apiKey: String,
         model: String,
         action: EditorAiAction,
+        currentTitle: String = "",
         sourceText: String,
         thinkingLevel: ThinkingLevel = ThinkingLevel.MEDIUM,
         targetLanguage: String = "",
@@ -68,15 +69,16 @@ object AiComposerClient {
                     IllegalArgumentException("API Key Google Gemini belum diisi di Pengaturan AI.")
                 )
             }
-            if (sourceText.trim().isEmpty() && customInstruction.trim().isEmpty()) {
+            if (currentTitle.trim().isEmpty() && sourceText.trim().isEmpty() && customInstruction.trim().isEmpty()) {
                 return@withContext Result.failure(
-                    IllegalArgumentException("Masukkan teks bahan atau instruksi untuk AI terlebih dahulu.")
+                    IllegalArgumentException("Judul dan isi editor masih kosong. Tulis dulu atau isi instruksi tambahan.")
                 )
             }
 
             val resolvedModel = model.trim().ifBlank { DEFAULT_MODEL }
             val prompt = EditorAiTools.buildPrompt(
                 action = action,
+                currentTitle = currentTitle,
                 sourceText = sourceText,
                 targetLanguage = targetLanguage,
                 targetTone = targetTone,
@@ -327,11 +329,16 @@ object AiComposerClient {
         fullText: String,
         usedPrompt: String
     ): Result<EditorAiResult> {
-        val trimmed = fullText
+        var trimmed = fullText
             .trim()
             .replace(Regex("""^```(?:html|markdown|md)?\s*""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s*```$"""), "")
             .trim()
+        val bodyMatch = Regex("""<body\b[^>]*>(.*)</body>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .find(trimmed)
+        if (bodyMatch != null) {
+            trimmed = bodyMatch.groupValues[1].trim()
+        }
         if (trimmed.isEmpty()) {
             return Result.failure(IllegalStateException("Gemini mengembalikan respons kosong."))
         }

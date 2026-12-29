@@ -122,7 +122,6 @@ fun EditorScreen(
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var showAiDialog by remember { mutableStateOf(false) }
-    var aiSourceInput by remember { mutableStateOf("") }
     var aiInstructionInput by remember { mutableStateOf("") }
     var aiSelectedAction by remember { mutableStateOf(EditorAiAction.POLISH) }
     var aiTargetLanguage by remember { mutableStateOf("Indonesia") }
@@ -341,10 +340,6 @@ fun EditorScreen(
                         IconButton(
                             onClick = {
                                 viewModel.clearAiComposeError()
-                                if (aiSourceInput.isBlank()) {
-                                    val currentText = if (isHtmlMode) editor.content else writerField.text
-                                    if (currentText.isNotBlank()) aiSourceInput = currentText
-                                }
                                 aiResult = null
                                 showAiDialog = true
                             },
@@ -678,6 +673,22 @@ fun EditorScreen(
                 imageUploadError = null
                 imagePickerLauncher.launch("image/*")
             },
+            onPasteImageUri = { uri ->
+                imageUploadError = null
+                viewModel.uploadImageFromGallery(
+                    uri = uri,
+                    onUploaded = { uploadedUrl ->
+                        imageUploadError = null
+                        imageUrlInput = uploadedUrl
+                    },
+                    onError = { msg ->
+                        imageUploadError = msg
+                    }
+                )
+            },
+            onClipboardError = { msg ->
+                imageUploadError = msg
+            },
             onConfirm = {
                 val safeUrl = HtmlFormatter.sanitizeUrl(imageUrlInput)
                 if (safeUrl != null) {
@@ -732,11 +743,12 @@ fun EditorScreen(
         val aiSettings = uiState.aiSettings
         val activeModel = aiSettings.activeModel().ifBlank { AiComposerClient.DEFAULT_MODEL }
         val isAiConfigured = aiSettings.activeApiKey().isNotBlank()
-        val existingEditorText = if (isHtmlMode) editor.content else writerField.text
-        val canRun = !uiState.isComposingAi && isAiConfigured &&
-            (aiSourceInput.trim().isNotEmpty() || aiInstructionInput.trim().isNotEmpty())
-        val canCopyPrompt = !uiState.isComposingAi &&
-            (aiSourceInput.trim().isNotEmpty() || aiInstructionInput.trim().isNotEmpty())
+        val liveTitle = editor.title.trim()
+        val liveContent = if (isHtmlMode) editor.content else writerField.text
+        val liveCharCount = liveContent.trim().length
+        val hasAnyInput = liveTitle.isNotEmpty() || liveContent.trim().isNotEmpty() || aiInstructionInput.trim().isNotEmpty()
+        val canRun = !uiState.isComposingAi && isAiConfigured && hasAnyInput
+        val canCopyPrompt = !uiState.isComposingAi && hasAnyInput
 
         AlertDialog(
             onDismissRequest = {
@@ -754,7 +766,7 @@ fun EditorScreen(
                     Column {
                         Text("Asisten AI", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = activeModel,
+                            text = "$activeModel • Output HTML",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -774,9 +786,35 @@ fun EditorScreen(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Judul: ${liveTitle.ifBlank { "(Belum ada judul)" }}",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 2
+                            )
+                            Text(
+                                text = if (liveCharCount > 0) {
+                                    "Isi editor: $liveCharCount karakter (${if (isHtmlMode) "HTML" else "Teks"})"
+                                } else {
+                                    "Isi editor: masih kosong"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
                     if (!isAiConfigured) {
                         Text(
-                            text = "API Key Gemini belum diisi. Ketuk ikon Pengaturan atau gunakan Salin Prompt.",
+                            text = "API Key Gemini belum diisi. Ketuk ikon Pengaturan atau gunakan tombol Prompt.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -861,37 +899,12 @@ fun EditorScreen(
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Teks Bahan", style = MaterialTheme.typography.labelMedium)
-                        if (existingEditorText.isNotBlank()) {
-                            TextButton(
-                                onClick = { aiSourceInput = existingEditorText },
-                                enabled = !uiState.isComposingAi
-                            ) {
-                                Text("Pakai Isi Editor")
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = aiSourceInput,
-                        onValueChange = {
-                            aiSourceInput = it
-                            viewModel.clearAiComposeError()
-                        },
-                        placeholder = { Text("Tempel draf atau teks yang ingin diolah…") },
-                        minLines = 3,
-                        maxLines = 6,
-                        enabled = !uiState.isComposingAi,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
                     OutlinedTextField(
                         value = aiInstructionInput,
-                        onValueChange = { aiInstructionInput = it },
+                        onValueChange = {
+                            aiInstructionInput = it
+                            viewModel.clearAiComposeError()
+                        },
                         label = {
                             Text(
                                 if (aiSelectedAction == EditorAiAction.CUSTOM) {
@@ -901,7 +914,7 @@ fun EditorScreen(
                                 }
                             )
                         },
-                        placeholder = { Text("Contoh: pertahankan istilah teknis, maksimal 3 paragraf") },
+                        placeholder = { Text("Contoh: pertahankan istilah teknis, tambahkan kesimpulan singkat") },
                         maxLines = 3,
                         enabled = !uiState.isComposingAi,
                         modifier = Modifier.fillMaxWidth()
@@ -957,12 +970,12 @@ fun EditorScreen(
                             }
                         } else if (res.htmlContent.isNotBlank()) {
                             Text(
-                                text = "Pratinjau Hasil",
+                                text = "Pratinjau Hasil HTML",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             OutlinedTextField(
-                                value = res.plainText,
+                                value = res.htmlContent,
                                 onValueChange = {},
                                 readOnly = true,
                                 minLines = 3,
@@ -975,21 +988,21 @@ fun EditorScreen(
                             ) {
                                 OutlinedButton(
                                     onClick = {
-                                        clipboard.setText(AnnotatedString(res.plainText))
-                                        scope.launch { snackbarHostState.showSnackbar("Hasil AI disalin.") }
+                                        clipboard.setText(AnnotatedString(res.htmlContent))
+                                        scope.launch { snackbarHostState.showSnackbar("HTML hasil AI disalin.") }
                                     },
                                     modifier = Modifier.weight(1f)
                                 ) { Text("Salin") }
                                 OutlinedButton(
                                     onClick = {
-                                        val combined = if (existingEditorText.isBlank()) {
+                                        val combined = if (liveContent.isBlank()) {
                                             res.htmlContent
                                         } else {
-                                            "$existingEditorText\n\n${res.htmlContent}"
+                                            "$liveContent\n\n${res.htmlContent}"
                                         }
                                         viewModel.applyHtmlFromHtmlEditor(combined)
                                         showAiDialog = false
-                                        scope.launch { snackbarHostState.showSnackbar("Hasil AI ditambahkan ke editor HTML.") }
+                                        scope.launch { snackbarHostState.showSnackbar("Hasil HTML ditambahkan ke editor.") }
                                     },
                                     modifier = Modifier.weight(1f)
                                 ) { Text("Tambah") }
@@ -997,7 +1010,7 @@ fun EditorScreen(
                                     onClick = {
                                         viewModel.applyHtmlFromHtmlEditor(res.htmlContent)
                                         showAiDialog = false
-                                        scope.launch { snackbarHostState.showSnackbar("Isi editor diperbarui.") }
+                                        scope.launch { snackbarHostState.showSnackbar("Isi editor diperbarui ke HTML hasil AI.") }
                                     },
                                     modifier = Modifier.weight(1f)
                                 ) { Text("Ganti") }
@@ -1012,7 +1025,8 @@ fun EditorScreen(
                         aiResult = null
                         viewModel.runEditorAiAction(
                             action = aiSelectedAction,
-                            sourceText = aiSourceInput,
+                            currentTitle = liveTitle,
+                            sourceText = liveContent,
                             modelId = activeModel,
                             thinkingLevel = aiThinkingLevel,
                             targetLanguage = aiTargetLanguage,
@@ -1033,7 +1047,8 @@ fun EditorScreen(
                         onClick = {
                             val prompt = viewModel.buildEditorAiPrompt(
                                 action = aiSelectedAction,
-                                sourceText = aiSourceInput,
+                                currentTitle = liveTitle,
+                                sourceText = liveContent,
                                 targetLanguage = aiTargetLanguage,
                                 targetTone = aiTargetTone,
                                 customInstruction = aiInstructionInput

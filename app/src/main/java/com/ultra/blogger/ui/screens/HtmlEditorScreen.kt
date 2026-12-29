@@ -418,6 +418,22 @@ fun HtmlEditorScreen(
                 imageUploadError = null
                 imagePickerLauncher.launch("image/*")
             },
+            onPasteImageUri = { uri ->
+                imageUploadError = null
+                viewModel.uploadImageFromGallery(
+                    uri = uri,
+                    onUploaded = { uploadedUrl ->
+                        imageUploadError = null
+                        imageUrlInput = uploadedUrl
+                    },
+                    onError = { msg ->
+                        imageUploadError = msg
+                    }
+                )
+            },
+            onClipboardError = { msg ->
+                imageUploadError = msg
+            },
             onConfirm = {
                 val safeUrl = HtmlFormatter.sanitizeUrl(imageUrlInput)
                 if (safeUrl != null) {

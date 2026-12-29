@@ -1502,6 +1502,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
 
     fun buildEditorAiPrompt(
         action: EditorAiAction,
+        currentTitle: String = "",
         sourceText: String,
         targetLanguage: String = "",
         targetTone: String = "",
@@ -1509,6 +1510,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     ): String {
         return EditorAiTools.buildPrompt(
             action = action,
+            currentTitle = currentTitle,
             sourceText = sourceText,
             targetLanguage = targetLanguage,
             targetTone = targetTone,
@@ -1518,6 +1520,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
 
     fun runEditorAiAction(
         action: EditorAiAction,
+        currentTitle: String = "",
         sourceText: String,
         modelId: String,
         thinkingLevel: ThinkingLevel,
@@ -1526,10 +1529,11 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         customInstruction: String = "",
         onResult: (EditorAiResult) -> Unit
     ) {
+        val cleanTitle = currentTitle.trim()
         val cleanSource = sourceText.trim()
         val cleanExtra = customInstruction.trim()
-        if (cleanSource.isEmpty() && cleanExtra.isEmpty()) {
-            _uiState.update { it.copy(aiComposeError = "Masukkan teks bahan atau instruksi terlebih dahulu.") }
+        if (cleanTitle.isEmpty() && cleanSource.isEmpty() && cleanExtra.isEmpty()) {
+            _uiState.update { it.copy(aiComposeError = "Judul dan isi editor masih kosong. Tulis dulu atau isi instruksi tambahan.") }
             return
         }
         val settings = _uiState.value.aiSettings
@@ -1546,6 +1550,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                 apiKey = apiKey,
                 model = resolvedModel,
                 action = action,
+                currentTitle = cleanTitle,
                 sourceText = cleanSource,
                 thinkingLevel = thinkingLevel,
                 targetLanguage = targetLanguage,

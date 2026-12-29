@@ -2,7 +2,6 @@ package com.ultra.blogger.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,6 +26,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,6 +79,7 @@ fun AiSettingsScreen(
     var geminiModel by remember { mutableStateOf(currentSettings.geminiModel) }
     var thinkingLevel by remember { mutableStateOf(currentSettings.resolvedThinkingLevel()) }
     var showKey by remember { mutableStateOf(false) }
+    var modelMenuExpanded by remember { mutableStateOf(false) }
     var backupStatus by remember { mutableStateOf<String?>(null) }
 
     fun buildDraftSettings(): AiComposerSettings {
@@ -196,14 +200,61 @@ fun AiSettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
-                            value = geminiModel,
-                            onValueChange = { geminiModel = it },
-                            label = { Text("Model ID (Gemini 3+)") },
-                            placeholder = { Text(AiComposerClient.DEFAULT_MODEL) },
-                            singleLine = true,
+                        ExposedDropdownMenuBox(
+                            expanded = modelMenuExpanded && uiState.availableAiModels.isNotEmpty(),
+                            onExpandedChange = {
+                                if (uiState.availableAiModels.isNotEmpty()) {
+                                    modelMenuExpanded = !modelMenuExpanded
+                                }
+                            },
                             modifier = Modifier.weight(1f)
-                        )
+                        ) {
+                            OutlinedTextField(
+                                value = geminiModel,
+                                onValueChange = { geminiModel = it },
+                                label = { Text("Model AI (Gemini 3+)") },
+                                placeholder = { Text(AiComposerClient.DEFAULT_MODEL) },
+                                singleLine = true,
+                                trailingIcon = {
+                                    if (uiState.availableAiModels.isNotEmpty()) {
+                                        ExposedDropdownMenuDefaults.TrailingIcon(
+                                            expanded = modelMenuExpanded
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .menuAnchor(MenuAnchorType.PrimaryEditable, enabled = true)
+                                    .fillMaxWidth()
+                            )
+                            ExposedDropdownMenu(
+                                expanded = modelMenuExpanded && uiState.availableAiModels.isNotEmpty(),
+                                onDismissRequest = { modelMenuExpanded = false }
+                            ) {
+                                uiState.availableAiModels.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    text = option.name.ifBlank { option.id },
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                                if (option.name.isNotBlank() && option.name != option.id) {
+                                                    Text(
+                                                        text = option.id,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onClick = {
+                                            geminiModel = option.id
+                                            modelMenuExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
                         OutlinedButton(
                             onClick = {
                                 viewModel.refreshAiModels(geminiKey)
@@ -223,22 +274,6 @@ fun AiSettingsScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                    if (uiState.availableAiModels.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            uiState.availableAiModels.forEach { option ->
-                                FilterChip(
-                                    selected = geminiModel == option.id,
-                                    onClick = { geminiModel = option.id },
-                                    label = { Text(option.id) }
-                                )
-                            }
-                        }
                     }
 
                     Text(

@@ -10,6 +10,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.ui.platform.LocalContext
+import com.ultra.blogger.util.HtmlFormatter
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.Delete
@@ -130,9 +136,14 @@ fun InsertImageDialog(
     onUrlChange: (String) -> Unit,
     onAltChange: (String) -> Unit,
     onPickFromGallery: () -> Unit,
+    onPasteImageUri: ((Uri) -> Unit)? = null,
+    onClipboardError: ((String) -> Unit)? = null,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val noImageMsg = stringResource(R.string.dialog_clipboard_no_image)
+
     AlertDialog(
         onDismissRequest = { if (!isUploading) onDismiss() },
         title = { Text(stringResource(R.string.dialog_insert_image_title)) },
@@ -151,6 +162,46 @@ fun InsertImageDialog(
                         Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(stringResource(R.string.dialog_upload_gallery))
+                    }
+                }
+                if (onPasteImageUri != null) {
+                    OutlinedButton(
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val clip = clipboard?.primaryClip
+                            if (clip == null || clip.itemCount == 0) {
+                                onClipboardError?.invoke(noImageMsg)
+                                return@OutlinedButton
+                            }
+                            val item = clip.getItemAt(0)
+                            val uri = item.uri
+                            if (uri != null) {
+                                val mime = try {
+                                    context.contentResolver.getType(uri).orEmpty()
+                                } catch (_: Exception) {
+                                    ""
+                                }
+                                val isImage = mime.startsWith("image/", ignoreCase = true) ||
+                                    clip.description.hasMimeType("image/*")
+                                if (isImage) {
+                                    onPasteImageUri(uri)
+                                    return@OutlinedButton
+                                }
+                            }
+                            val text = item.coerceToText(context)?.toString()?.trim().orEmpty()
+                            val safeUrl = HtmlFormatter.sanitizeUrl(text)
+                            if (safeUrl != null) {
+                                onUrlChange(safeUrl)
+                            } else {
+                                onClipboardError?.invoke(noImageMsg)
+                            }
+                        },
+                        enabled = !isUploading,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(stringResource(R.string.dialog_paste_clipboard_image))
                     }
                 }
                 if (!errorMessage.isNullOrBlank()) {

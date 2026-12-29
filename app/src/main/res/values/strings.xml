@@ -24,6 +24,8 @@
     <string name="dialog_insert_image_title">Sisipkan Gambar</string>
     <string name="dialog_insert_link_title">Sisipkan Tautan</string>
     <string name="dialog_upload_gallery">Upload dari Galeri (Google Drive)</string>
+    <string name="dialog_paste_clipboard_image">Tempel dari Clipboard</string>
+    <string name="dialog_clipboard_no_image">Clipboard tidak berisi gambar atau URL gambar.</string>
     <string name="dialog_uploading">Mengunggah…</string>
     <string name="label_image_url">URL Gambar (https://…)</string>
     <string name="label_image_alt">Teks Alternatif (alt)</string>
