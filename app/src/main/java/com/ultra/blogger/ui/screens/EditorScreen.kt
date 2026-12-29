@@ -3,6 +3,10 @@ package com.ultra.blogger.ui.screens
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.net.Uri
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.material.icons.filled.ContentPaste
+import android.content.Context
+import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -101,6 +105,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import com.ultra.blogger.util.AiComposerClient
+import com.ultra.blogger.util.AiImageModule
+import com.ultra.blogger.util.AiImagePlanResult
+import com.ultra.blogger.util.AiImagePlannerTools
 import com.ultra.blogger.util.AiKeywordSuggestion
 import com.ultra.blogger.util.AiTopicSuggestion
 import com.ultra.blogger.util.AiWriterOutputType
@@ -161,6 +168,88 @@ fun EditorScreen(
     var topicSuggestions by remember(editor.sessionId) { mutableStateOf<List<AiTopicSuggestion>>(emptyList()) }
     var keywordSuggestions by remember(editor.sessionId) { mutableStateOf<List<AiKeywordSuggestion>>(emptyList()) }
     var showAdvancedWriter by remember { mutableStateOf(false) }
+    var imageModule by remember { mutableStateOf(AiImageModule.BOTH) }
+    var imageMaxCount by remember { mutableStateOf(5) }
+    var imageAltLanguage by remember { mutableStateOf("Indonesia") }
+    var imagePlanResult by remember(editor.sessionId) { mutableStateOf<AiImagePlanResult?>(null) }
+    val attachedImageUrls = remember(editor.sessionId) { mutableStateMapOf<String, String>() }
+    val aiPostKey = editor.editingId?.takeIf { it.isNotBlank() } ?: if (isPage) "new_page" else "new_post"
+
+    LaunchedEffect(editor.sessionId, aiPostKey) {
+        viewModel.loadAiImagePlan(aiPostKey) { saved ->
+            if (saved != null) {
+                imagePlanResult = saved.plan
+                attachedImageUrls.clear()
+                attachedImageUrls.putAll(saved.attachedUrls)
+            }
+        }
+    }
+    var pendingAiImageTarget by remember { mutableStateOf<String?>(null) }
+    var isUploadingAiImageTarget by remember { mutableStateOf<String?>(null) }
+
+    val aiImagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        val target = pendingAiImageTarget
+        pendingAiImageTarget = null
+        if (uri != null && target != null) {
+            isUploadingAiImageTarget = target
+            viewModel.uploadImageFromGallery(
+                uri = uri,
+                onUploaded = { uploadedUrl ->
+                    isUploadingAiImageTarget = null
+                    attachedImageUrls[target] = uploadedUrl
+                    imagePlanResult?.let { plan -> viewModel.saveAiImagePlan(aiPostKey, plan, attachedImageUrls.toMap()) }
+                    scope.launch { snackbarHostState.showSnackbar("Gambar berhasil diunggah ke Drive.") }
+                },
+                onError = { err ->
+                    isUploadingAiImageTarget = null
+                    scope.launch { snackbarHostState.showSnackbar(err) }
+                }
+            )
+        }
+    }
+
+    fun handleAiImagePaste(target: String) {
+        val sysClip = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        val clip = sysClip?.primaryClip
+        if (clip == null || clip.itemCount == 0) {
+            scope.launch { snackbarHostState.showSnackbar("Tidak ada gambar atau tautan gambar di papan klip.") }
+            return
+        }
+        val item = clip.getItemAt(0)
+        val uri = item.uri
+        if (uri != null) {
+            val mime = try { context.contentResolver.getType(uri).orEmpty() } catch (_: Exception) { "" }
+            val isImage = mime.startsWith("image/", ignoreCase = true) || clip.description.hasMimeType("image/*")
+            if (isImage) {
+                isUploadingAiImageTarget = target
+                viewModel.uploadImageFromGallery(
+                    uri = uri,
+                    onUploaded = { uploadedUrl ->
+                        isUploadingAiImageTarget = null
+                        attachedImageUrls[target] = uploadedUrl
+                        imagePlanResult?.let { plan -> viewModel.saveAiImagePlan(aiPostKey, plan, attachedImageUrls.toMap()) }
+                        scope.launch { snackbarHostState.showSnackbar("Gambar dari papan klip diunggah ke Drive.") }
+                    },
+                    onError = { err ->
+                        isUploadingAiImageTarget = null
+                        scope.launch { snackbarHostState.showSnackbar(err) }
+                    }
+                )
+                return
+            }
+        }
+        val text = item.coerceToText(context)?.toString()?.trim().orEmpty()
+        val safeUrl = HtmlFormatter.sanitizeUrl(text)
+        if (safeUrl != null) {
+            attachedImageUrls[target] = safeUrl
+            imagePlanResult?.let { plan -> viewModel.saveAiImagePlan(aiPostKey, plan, attachedImageUrls.toMap()) }
+            scope.launch { snackbarHostState.showSnackbar("URL gambar ditempel dari papan klip.") }
+        } else {
+            scope.launch { snackbarHostState.showSnackbar("Tidak ada gambar atau tautan gambar di papan klip.") }
+        }
+    }
 
     LaunchedEffect(uiState.errorMessage, uiState.infoMessage) {
         val msg = uiState.errorMessage ?: uiState.infoMessage
@@ -380,7 +469,7 @@ fun EditorScreen(
                             },
                             enabled = !editor.isSaving
                         ) {
-                            Icon(Icons.Default.AutoAwesome, contentDescription = "AI Penulis & AI Editor")
+                            Icon(Icons.Default.AutoAwesome, contentDescription = "AI Penulis, Editor & Gambar")
                         }
                         TextButton(
                             onClick = { saveArticle(asDraft = true) },
@@ -804,12 +893,18 @@ fun EditorScreen(
         )
         val hasEditorInput = liveTitle.isNotEmpty() || liveContent.trim().isNotEmpty() || aiInstructionInput.trim().isNotEmpty()
         val hasWriterInput = writerTopic.trim().isNotEmpty()
-        val canRun = !uiState.isComposingAi && isAiConfigured && if (aiActiveTab == 0) hasWriterInput else hasEditorInput
-        val canCopyPrompt = !uiState.isComposingAi && if (aiActiveTab == 0) hasWriterInput else hasEditorInput
+        val hasImageInput = liveTitle.isNotEmpty() || liveContent.trim().isNotEmpty()
+        val hasActiveInput = when (aiActiveTab) {
+            0 -> hasWriterInput
+            1 -> hasEditorInput
+            else -> hasImageInput
+        }
+        val canRun = !uiState.isComposingAi && isAiConfigured && hasActiveInput
+        val canCopyPrompt = !uiState.isComposingAi && hasActiveInput
 
         AlertDialog(
             onDismissRequest = {
-                if (!uiState.isComposingAi) {
+                if (!uiState.isComposingAi && isUploadingAiImageTarget == null) {
                     showAiDialog = false
                     viewModel.clearAiComposeError()
                 }
@@ -822,12 +917,16 @@ fun EditorScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = if (aiActiveTab == 0) "AI Penulis" else "AI Editor",
+                            text = when (aiActiveTab) {
+                                0 -> "AI Penulis"
+                                1 -> "AI Editor"
+                                else -> "AI Gambar"
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "$activeModel • Output HTML",
+                            text = if (aiActiveTab == 2) "$activeModel • Perintah Gambar" else "$activeModel • Output HTML",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
@@ -861,42 +960,26 @@ fun EditorScreen(
                                 .padding(4.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            FilterChip(
-                                selected = aiActiveTab == 0,
-                                onClick = {
-                                    aiActiveTab = 0
-                                    aiResult = null
-                                    viewModel.clearAiComposeError()
-                                },
-                                label = {
-                                    Text(
-                                        text = "AI Penulis",
-                                        modifier = Modifier.fillMaxWidth(),
-                                        maxLines = 1,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                    )
-                                },
-                                enabled = !uiState.isComposingAi,
-                                modifier = Modifier.weight(1f)
-                            )
-                            FilterChip(
-                                selected = aiActiveTab == 1,
-                                onClick = {
-                                    aiActiveTab = 1
-                                    aiResult = null
-                                    viewModel.clearAiComposeError()
-                                },
-                                label = {
-                                    Text(
-                                        text = "AI Editor",
-                                        modifier = Modifier.fillMaxWidth(),
-                                        maxLines = 1,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                    )
-                                },
-                                enabled = !uiState.isComposingAi,
-                                modifier = Modifier.weight(1f)
-                            )
+                            listOf("Penulis", "Editor", "Gambar").forEachIndexed { tabIdx, tabLabel ->
+                                FilterChip(
+                                    selected = aiActiveTab == tabIdx,
+                                    onClick = {
+                                        aiActiveTab = tabIdx
+                                        aiResult = null
+                                        viewModel.clearAiComposeError()
+                                    },
+                                    label = {
+                                        Text(
+                                            text = tabLabel,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            maxLines = 1,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                        )
+                                    },
+                                    enabled = !uiState.isComposingAi,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                         }
                     }
 
@@ -1209,6 +1292,27 @@ fun EditorScreen(
                                     }
                                 )
                                 CompactDropdownField(
+                                    label = "Tujuan Konten",
+                                    selectedText = writerGoal,
+                                    options = (AiWriterTools.goals + writerGoal).distinct(),
+                                    enabled = !uiState.isComposingAi,
+                                    onSelect = { writerGoal = it }
+                                )
+                                CompactDropdownField(
+                                    label = "Sudut Pandang",
+                                    selectedText = writerPov,
+                                    options = (AiWriterTools.povOptions + writerPov).distinct(),
+                                    enabled = !uiState.isComposingAi,
+                                    onSelect = { writerPov = it }
+                                )
+                                CompactDropdownField(
+                                    label = "Formalitas",
+                                    selectedText = writerFormality,
+                                    options = (AiWriterTools.formalityOptions + writerFormality).distinct(),
+                                    enabled = !uiState.isComposingAi,
+                                    onSelect = { writerFormality = it }
+                                )
+                                CompactDropdownField(
                                     label = "Panjang Artikel",
                                     selectedText = writerLength,
                                     options = AiWriterTools.lengths,
@@ -1282,6 +1386,27 @@ fun EditorScreen(
                                     }
                                 }
                                 if (showAdvancedWriter) {
+                                    CompactDropdownField(
+                                        label = "Format Tulisan",
+                                        selectedText = writerStructure,
+                                        options = (AiWriterTools.structureOptions + writerStructure).distinct(),
+                                        enabled = !uiState.isComposingAi,
+                                        onSelect = { writerStructure = it }
+                                    )
+                                    CompactDropdownField(
+                                        label = "CTA (Ajakan Bertindak)",
+                                        selectedText = writerCta,
+                                        options = (AiWriterTools.ctaOptions + writerCta).distinct(),
+                                        enabled = !uiState.isComposingAi,
+                                        onSelect = { writerCta = it }
+                                    )
+                                    CompactDropdownField(
+                                        label = "Contoh Praktis",
+                                        selectedText = writerExamples,
+                                        options = (AiWriterTools.exampleOptions + writerExamples).distinct(),
+                                        enabled = !uiState.isComposingAi,
+                                        onSelect = { writerExamples = it }
+                                    )
                                     OutlinedTextField(
                                         value = writerLanguage,
                                         onValueChange = { writerLanguage = it },
@@ -1302,7 +1427,7 @@ fun EditorScreen(
                                 }
                             }
                         }
-                    } else {
+                    } else if (aiActiveTab == 1) {
                         // ===== TAB 1: AI EDITOR =====
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -1416,6 +1541,383 @@ fun EditorScreen(
                                     enabled = !uiState.isComposingAi,
                                     modifier = Modifier.fillMaxWidth()
                                 )
+                            }
+                        }
+                    } else {
+                        // ===== TAB 2: AI GAMBAR (Pembuat Perintah Gambar) =====
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Sumber Artikel Aktif",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Judul: ${liveTitle.ifBlank { "(Belum ada judul)" }}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 2
+                                )
+                                Text(
+                                    text = if (liveCharCount > 0) {
+                                        "Isi editor: $liveCharCount karakter (${if (isHtmlMode) "HTML" else "Teks"})"
+                                    } else {
+                                        "Isi editor: masih kosong"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Pengaturan Perintah Gambar",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                CompactDropdownField(
+                                    label = "Modul Gambar",
+                                    selectedText = imageModule.label,
+                                    options = AiImageModule.entries.map { it.label },
+                                    enabled = !uiState.isComposingAi,
+                                    onSelect = { chosenLabel ->
+                                        AiImageModule.entries.firstOrNull { it.label == chosenLabel }?.let {
+                                            imageModule = it
+                                            imagePlanResult = null
+                                            attachedImageUrls.clear()
+                                attachedImageUrls.clear()
+                                        }
+                                    }
+                                )
+                                if (imageModule == AiImageModule.BOTH || imageModule == AiImageModule.H2) {
+                                    CompactDropdownField(
+                                        label = "Maksimal Gambar H2",
+                                        selectedText = "$imageMaxCount gambar",
+                                        options = AiImagePlannerTools.maxImageOptions.map { "$it gambar" },
+                                        enabled = !uiState.isComposingAi,
+                                        onSelect = { chosen ->
+                                            chosen.substringBefore(" ").toIntOrNull()?.let { imageMaxCount = it }
+                                        }
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = imageAltLanguage,
+                                    onValueChange = { imageAltLanguage = it },
+                                    label = { Text("Bahasa Alt Text & Caption") },
+                                    singleLine = true,
+                                    enabled = !uiState.isComposingAi,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(
+                                    text = "Prompt gambar AI otomatis dibuat dalam bahasa Inggris agar optimal di Imagen, Midjourney, Flux, dan generator gambar lainnya.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        imagePlanResult?.let { plan ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Hasil Perintah Gambar",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(plan.toCopyableText()))
+                                                scope.launch { snackbarHostState.showSnackbar("Semua perintah gambar disalin.") }
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                        ) {
+                                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Salin Semua", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+
+                                    if (plan.hasFeatured) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface,
+                                            shape = RoundedCornerShape(10.dp),
+                                            tonalElevation = 1.dp,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Gambar Unggulan (Featured)",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                if (plan.featuredPrompt.isNotBlank()) {
+                                                    Text(
+                                                        text = plan.featuredPrompt,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                }
+                                                if (plan.featuredAlt.isNotBlank()) {
+                                                    Text(
+                                                        text = "Alt: ${plan.featuredAlt}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                if (plan.featuredCaption.isNotBlank()) {
+                                                    Text(
+                                                        text = "Caption: ${plan.featuredCaption}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                val featKey = "featured"
+                                                val featUrl = attachedImageUrls[featKey]
+                                                val featUploading = isUploadingAiImageTarget == featKey
+                                                if (!featUrl.isNullOrBlank()) {
+                                                    Text(
+                                                        text = "✓ Siap: $featUrl",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    FilledTonalButton(
+                                                        onClick = {
+                                                            pendingAiImageTarget = featKey
+                                                            aiImagePickerLauncher.launch("image/*")
+                                                        },
+                                                        enabled = isUploadingAiImageTarget == null,
+                                                        modifier = Modifier.weight(1f),
+                                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                                    ) {
+                                                        if (featUploading) {
+                                                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                                        } else {
+                                                            Text("Upload", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                                        }
+                                                    }
+                                                    FilledTonalButton(
+                                                        onClick = { handleAiImagePaste(featKey) },
+                                                        enabled = isUploadingAiImageTarget == null,
+                                                        modifier = Modifier.weight(1f),
+                                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                                    ) {
+                                                        Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text("Tempel", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                                    }
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    if (plan.featuredPrompt.isNotBlank()) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                clipboard.setText(AnnotatedString(plan.featuredPrompt))
+                                                                scope.launch { snackbarHostState.showSnackbar("Prompt gambar unggulan disalin.") }
+                                                            },
+                                                            modifier = Modifier.weight(1f),
+                                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                                        ) { Text("Salin Prompt", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                                                    }
+                                                    if (plan.featuredAlt.isNotBlank()) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                clipboard.setText(AnnotatedString(plan.featuredAlt))
+                                                                scope.launch { snackbarHostState.showSnackbar("Alt text disalin.") }
+                                                            },
+                                                            modifier = Modifier.weight(1f),
+                                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                                        ) { Text("Salin Alt", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                                                    }
+                                                    if (!featUrl.isNullOrBlank()) {
+                                                        TextButton(
+                                                            onClick = { attachedImageUrls.remove(featKey); imagePlanResult?.let { plan -> viewModel.saveAiImagePlan(aiPostKey, plan, attachedImageUrls.toMap()) } },
+                                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                                        ) { Text("Hapus", style = MaterialTheme.typography.labelSmall) }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    plan.placements.forEachIndexed { idx, p ->
+                                        val num = if (p.h2Index > 0) p.h2Index else idx + 1
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surface,
+                                            shape = RoundedCornerShape(10.dp),
+                                            tonalElevation = 1.dp,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "H2 #$num: ${p.h2Heading}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                if (p.imagePrompt.isNotBlank()) {
+                                                    Text(
+                                                        text = p.imagePrompt,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                }
+                                                if (p.altText.isNotBlank()) {
+                                                    Text(
+                                                        text = "Alt: ${p.altText}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                if (p.caption.isNotBlank()) {
+                                                    Text(
+                                                        text = "Caption: ${p.caption}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                val h2Key = "h2_$idx"
+                                                val h2Url = attachedImageUrls[h2Key]
+                                                val h2Uploading = isUploadingAiImageTarget == h2Key
+                                                if (!h2Url.isNullOrBlank()) {
+                                                    Text(
+                                                        text = "✓ Siap: $h2Url",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    FilledTonalButton(
+                                                        onClick = {
+                                                            pendingAiImageTarget = h2Key
+                                                            aiImagePickerLauncher.launch("image/*")
+                                                        },
+                                                        enabled = isUploadingAiImageTarget == null,
+                                                        modifier = Modifier.weight(1f),
+                                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                                    ) {
+                                                        if (h2Uploading) {
+                                                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                                        } else {
+                                                            Text("Upload", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                                        }
+                                                    }
+                                                    FilledTonalButton(
+                                                        onClick = { handleAiImagePaste(h2Key) },
+                                                        enabled = isUploadingAiImageTarget == null,
+                                                        modifier = Modifier.weight(1f),
+                                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                                    ) {
+                                                        Icon(Icons.Default.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                        Spacer(modifier = Modifier.width(4.dp))
+                                                        Text("Tempel", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                                    }
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    if (p.imagePrompt.isNotBlank()) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                clipboard.setText(AnnotatedString(p.imagePrompt))
+                                                                scope.launch { snackbarHostState.showSnackbar("Prompt H2 #$num disalin.") }
+                                                            },
+                                                            modifier = Modifier.weight(1f),
+                                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                                        ) { Text("Salin Prompt", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                                                    }
+                                                    if (p.altText.isNotBlank()) {
+                                                        OutlinedButton(
+                                                            onClick = {
+                                                                clipboard.setText(AnnotatedString(p.altText))
+                                                                scope.launch { snackbarHostState.showSnackbar("Alt text H2 #$num disalin.") }
+                                                            },
+                                                            modifier = Modifier.weight(1f),
+                                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                                        ) { Text("Salin Alt", style = MaterialTheme.typography.labelSmall, maxLines = 1) }
+                                                    }
+                                                    if (!h2Url.isNullOrBlank()) {
+                                                        TextButton(
+                                                            onClick = { attachedImageUrls.remove(h2Key); imagePlanResult?.let { plan -> viewModel.saveAiImagePlan(aiPostKey, plan, attachedImageUrls.toMap()) } },
+                                                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+                                                        ) { Text("Hapus", style = MaterialTheme.typography.labelSmall) }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    val attachedCount = (if (plan.hasFeatured && !attachedImageUrls["featured"].isNullOrBlank()) 1 else 0) +
+                                        plan.placements.indices.count { !attachedImageUrls["h2_$it"].isNullOrBlank() }
+                                    if (attachedCount > 0) {
+                                        Button(
+                                            onClick = {
+                                                val h2Map = plan.placements.indices.mapNotNull { idx ->
+                                                    attachedImageUrls["h2_$idx"]?.let { idx to it }
+                                                }.toMap()
+                                                val updatedHtml = AiImagePlannerTools.insertImagesIntoContent(
+                                                    content = liveContent,
+                                                    isHtmlMode = isHtmlMode,
+                                                    featuredUrl = attachedImageUrls["featured"],
+                                                    featuredAlt = plan.featuredAlt,
+                                                    featuredCaption = plan.featuredCaption,
+                                                    placements = plan.placements,
+                                                    placementUrls = h2Map
+                                                )
+                                                viewModel.applyHtmlFromHtmlEditor(updatedHtml)
+                                                showAiDialog = false
+                                                scope.launch { snackbarHostState.showSnackbar("$attachedCount gambar berhasil disisipkan ke artikel (HTML Blogger).") }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("Sisipkan $attachedCount Gambar ke Artikel")
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1593,16 +2095,15 @@ fun EditorScreen(
                 Button(
                     onClick = {
                         aiResult = null
-                        if (aiActiveTab == 0) {
-                            viewModel.runWriterAiAction(
+                        when (aiActiveTab) {
+                            0 -> viewModel.runWriterAiAction(
                                 request = writerRequest,
                                 modelId = activeModel,
                                 thinkingLevel = aiThinkingLevel
                             ) { res ->
                                 aiResult = res
                             }
-                        } else {
-                            viewModel.runEditorAiAction(
+                            1 -> viewModel.runEditorAiAction(
                                 action = aiSelectedAction,
                                 currentTitle = liveTitle,
                                 sourceText = liveContent,
@@ -1614,16 +2115,31 @@ fun EditorScreen(
                             ) { res ->
                                 aiResult = res
                             }
+                            else -> {
+                                imagePlanResult = null
+                                viewModel.runImagePlanner(
+                                    title = liveTitle,
+                                    content = liveContent,
+                                    module = imageModule,
+                                    maxImages = imageMaxCount,
+                                    language = imageAltLanguage.trim().ifBlank { "Indonesia" },
+                                    modelId = activeModel,
+                                    thinkingLevel = aiThinkingLevel,
+                                    postKey = aiPostKey
+                                ) { plan ->
+                                    imagePlanResult = plan
+                                }
+                            }
                         }
                     },
                     enabled = canRun
                 ) {
-                    val label = if (aiResult != null) {
-                        "Ulangi"
-                    } else if (aiActiveTab == 0) {
-                        if (writerOutputType == AiWriterOutputType.OUTLINE) "Buat Outline" else "Buat Artikel"
-                    } else {
-                        "Proses AI"
+                    val label = when {
+                        aiActiveTab == 2 && imagePlanResult != null -> "Ulangi"
+                        aiActiveTab != 2 && aiResult != null -> "Ulangi"
+                        aiActiveTab == 0 -> if (writerOutputType == AiWriterOutputType.OUTLINE) "Buat Outline" else "Buat Artikel"
+                        aiActiveTab == 1 -> "Proses AI"
+                        else -> "Buat Prompt"
                     }
                     Text(label)
                 }
@@ -1632,16 +2148,22 @@ fun EditorScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     TextButton(
                         onClick = {
-                            val prompt = if (aiActiveTab == 0) {
-                                viewModel.buildWriterAiPrompt(writerRequest)
-                            } else {
-                                viewModel.buildEditorAiPrompt(
+                            val prompt = when (aiActiveTab) {
+                                0 -> viewModel.buildWriterAiPrompt(writerRequest)
+                                1 -> viewModel.buildEditorAiPrompt(
                                     action = aiSelectedAction,
                                     currentTitle = liveTitle,
                                     sourceText = liveContent,
                                     targetLanguage = aiTargetLanguage,
                                     targetTone = aiTargetTone,
                                     customInstruction = aiInstructionInput
+                                )
+                                else -> viewModel.buildImagePlannerPrompt(
+                                    title = liveTitle,
+                                    content = liveContent,
+                                    module = imageModule,
+                                    maxImages = imageMaxCount,
+                                    language = imageAltLanguage.trim().ifBlank { "Indonesia" }
                                 )
                             }
                             clipboard.setText(AnnotatedString(prompt))
@@ -1658,7 +2180,7 @@ fun EditorScreen(
                             showAiDialog = false
                             viewModel.clearAiComposeError()
                         },
-                        enabled = !uiState.isComposingAi
+                        enabled = !uiState.isComposingAi && isUploadingAiImageTarget == null
                     ) {
                         Text("Tutup")
                     }

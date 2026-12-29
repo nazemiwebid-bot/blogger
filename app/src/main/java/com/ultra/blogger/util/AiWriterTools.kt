@@ -207,13 +207,66 @@ object AiWriterTools {
         "Review Produk", "Edukasi / SEO", "Landing Page", "Press Release", "Media Sosial"
     )
 
+    val goals: List<String> = listOf(
+        "Mengedukasi pembaca",
+        "Menyampaikan berita atau fakta terkini",
+        "Menjawab pertanyaan umum pembaca",
+        "Memberi panduan langkah demi langkah",
+        "Membandingkan produk, layanan, atau konsep",
+        "Meningkatkan minat baca dan durasi kunjungan",
+        "Menghibur pembaca",
+        "Memancing diskusi dan komentar",
+        "Menginspirasi dan memotivasi pembaca",
+        "Membangun kesadaran merek dan kepercayaan",
+        "Mendorong tindakan (klik, daftar, beli)",
+        "Membantu keputusan pembelian",
+        "Meningkatkan peringkat SEO dan traffic organik",
+        "Membangun otoritas dan thought leadership"
+    )
+
+    val povOptions: List<String> = listOf(
+        "Orang pertama jamak: kita",
+        "Orang pertama tunggal: saya",
+        "Orang kedua: Anda",
+        "Orang ketiga netral"
+    )
+
+    val formalityOptions: List<String> = listOf(
+        "Santai dan ramah",
+        "Seimbang antara santai dan profesional",
+        "Formal dan profesional",
+        "Korporat dan rapi"
+    )
+
+    val structureOptions: List<String> = listOf(
+        "Artikel lengkap dengan pembuka, pembahasan inti, dan penutup",
+        "Panduan langkah demi langkah",
+        "Daftar poin (listicle) yang ringkas dan tajam",
+        "Artikel dengan hook cepat dan gaya dinamis",
+        "Artikel feature naratif yang mengalir"
+    )
+
+    val ctaOptions: List<String> = listOf(
+        "Sertakan ajakan bertindak (CTA) yang halus dan relevan",
+        "Sertakan ajakan bertindak (CTA) yang kuat dan persuasif",
+        "Ajak pembaca membaca artikel relevan lainnya (cross-link)",
+        "Tidak perlu CTA"
+    )
+
+    val exampleOptions: List<String> = listOf(
+        "Ya, sertakan contoh nyata",
+        "Tidak perlu contoh"
+    )
+
     val lengths: List<String> = listOf(
         "150-300 kata",
         "500-700 kata",
         "700-900 kata",
         "800-1200 kata",
         "1000-1400 kata",
-        "1500-2000 kata"
+        "1500-2000 kata",
+        "2000-2500 kata",
+        "2500-3000 kata"
     )
 
     fun buildPrompt(req: AiWriterRequest): String {

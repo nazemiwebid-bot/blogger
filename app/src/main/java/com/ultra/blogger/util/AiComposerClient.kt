@@ -417,6 +417,55 @@ object AiComposerClient {
         }
     }
 
+    suspend fun runImagePlanner(
+        apiKey: String,
+        model: String,
+        title: String,
+        content: String,
+        module: AiImageModule = AiImageModule.BOTH,
+        maxImages: Int = 5,
+        language: String = "Indonesia",
+        thinkingLevel: ThinkingLevel = ThinkingLevel.MEDIUM
+    ): Result<AiImagePlanResult> = withContext(Dispatchers.IO) {
+        try {
+            val cleanKey = apiKey.trim()
+            if (cleanKey.isEmpty()) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("API Key Google Gemini belum diisi di Pengaturan AI.")
+                )
+            }
+            if (title.trim().isEmpty() && content.trim().isEmpty()) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("Judul dan isi editor masih kosong. Tulis artikel dulu.")
+                )
+            }
+            val resolvedModel = model.trim().ifBlank { DEFAULT_MODEL }
+            val prompt = AiImagePlannerTools.buildPrompt(
+                title = title,
+                content = content,
+                module = module,
+                maxImages = maxImages,
+                language = language
+            )
+            val rawOutput = callGemini(
+                apiKey = cleanKey,
+                model = resolvedModel,
+                prompt = prompt,
+                thinkingLevel = thinkingLevel
+            )
+            val parsed = AiImagePlannerTools.parseResult(rawOutput, prompt)
+            if (parsed == null) {
+                Result.failure(IllegalStateException("Respons AI untuk perintah gambar tidak valid."))
+            } else {
+                Result.success(parsed)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     private fun executeGetJson(request: Request, label: String): String {
         return modelsClient.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()

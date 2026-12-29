@@ -7,7 +7,10 @@ import androidx.lifecycle.viewModelScope
 import com.ultra.blogger.data.api.RetrofitClient
 import com.ultra.blogger.data.local.AiComposerSettings
 import com.ultra.blogger.data.local.AppPreferences
+import com.ultra.blogger.data.local.AiHistoryEntry
 import com.ultra.blogger.data.local.LocalDraft
+import com.ultra.blogger.data.local.SavedAiImagePlan
+import com.ultra.blogger.data.local.UltraBloggerDatabase
 import com.ultra.blogger.data.model.Blog
 import com.ultra.blogger.data.model.Comment
 import com.ultra.blogger.data.model.Page
@@ -15,6 +18,9 @@ import com.ultra.blogger.data.model.Post
 import com.ultra.blogger.data.repository.BloggerRepository
 import com.ultra.blogger.util.AiComposerClient
 import com.ultra.blogger.util.AiModelOption
+import com.ultra.blogger.util.AiImageModule
+import com.ultra.blogger.util.AiImagePlanResult
+import com.ultra.blogger.util.AiImagePlannerTools
 import com.ultra.blogger.util.AiKeywordSuggestion
 import com.ultra.blogger.util.AiTopicSuggestion
 import com.ultra.blogger.util.AiWriterRequest
@@ -113,6 +119,7 @@ data class BloggerUiState(
 class BloggerViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = BloggerRepository()
     private val prefs = AppPreferences(application.applicationContext)
+    private val localDb = UltraBloggerDatabase.getInstance(application.applicationContext)
     private var editorSessionCounter = 0L
 
     private var loadBlogsJob: Job? = null
@@ -1099,6 +1106,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     asDraft = asDraft,
                     scheduledPublishIso = scheduledPublishIso,
                     onDraftCreated = { draftId ->
+                        viewModelScope.launch { localDb.moveImagePlan("new_post", draftId) }
                         _uiState.update { state ->
                             state.copy(editor = state.editor.copy(editingId = draftId))
                         }
@@ -1108,6 +1116,9 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
 
             result.onSuccess {
                 prefs.clearLocalDraft()
+                if (editor.editingId.isNullOrBlank()) {
+                    localDb.deleteImagePlan(if (isPage) "new_page" else "new_post")
+                }
                 val msg = when {
                     !scheduledPublishIso.isNullOrBlank() -> "Postingan berhasil dijadwalkan!"
                     asDraft -> "Disimpan sebagai draf."
@@ -1263,6 +1274,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             try {
                 repository.deletePost(blogId, postId, useTrash = useTrash)
                     .onSuccess {
+                        localDb.deleteImagePlan(postId)
                         val baseMessage = if (useTrash) {
                             "Postingan dipindahkan ke sampah."
                         } else {
@@ -1330,6 +1342,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             try {
                 repository.deletePage(blogId, pageId, useTrash = useTrash)
                     .onSuccess {
+                        localDb.deleteImagePlan(pageId)
                         val baseMessage = if (useTrash) {
                             "Halaman dipindahkan ke sampah."
                         } else {
@@ -1569,6 +1582,16 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                         lastAiPrompt = res.usedPrompt
                     )
                 }
+                val historyContent = res.htmlContent.ifBlank { res.plainText }
+                viewModelScope.launch {
+                    localDb.addAiHistory(
+                        postKey = currentAiPostKey(),
+                        toolType = "editor",
+                        actionLabel = action.label,
+                        title = cleanTitle,
+                        content = historyContent
+                    )
+                }
                 onResult(res)
             }.onFailure { err ->
                 _uiState.update {
@@ -1617,6 +1640,16 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                         isComposingAi = false,
                         aiComposeError = null,
                         lastAiPrompt = res.usedPrompt
+                    )
+                }
+                val historyContent = res.htmlContent.ifBlank { res.plainText }
+                viewModelScope.launch {
+                    localDb.addAiHistory(
+                        postKey = currentAiPostKey(),
+                        toolType = "writer",
+                        actionLabel = request.outputType.label,
+                        title = request.topic,
+                        content = historyContent
                     )
                 }
                 onResult(res)
@@ -1716,6 +1749,120 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
             }
+        }
+    }
+
+    fun buildImagePlannerPrompt(
+        title: String,
+        content: String,
+        module: AiImageModule,
+        maxImages: Int,
+        language: String
+    ): String {
+        return AiImagePlannerTools.buildPrompt(
+            title = title,
+            content = content,
+            module = module,
+            maxImages = maxImages,
+            language = language
+        )
+    }
+
+    fun runImagePlanner(
+        title: String,
+        content: String,
+        module: AiImageModule,
+        maxImages: Int,
+        language: String,
+        modelId: String,
+        thinkingLevel: ThinkingLevel,
+        postKey: String = currentAiPostKey(),
+        onResult: (AiImagePlanResult) -> Unit
+    ) {
+        if (title.trim().isEmpty() && content.trim().isEmpty()) {
+            _uiState.update { it.copy(aiComposeError = "Judul dan isi editor masih kosong. Tulis artikel dulu.") }
+            return
+        }
+        val settings = _uiState.value.aiSettings
+        val apiKey = settings.activeApiKey().trim()
+        if (apiKey.isEmpty()) {
+            _uiState.update { it.copy(aiComposeError = "API Key Google Gemini belum diisi di Pengaturan AI.") }
+            return
+        }
+        val resolvedModel = modelId.trim().ifBlank { settings.activeModel().ifBlank { AiComposerClient.DEFAULT_MODEL } }
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isComposingAi = true, aiComposeError = null) }
+            val result = AiComposerClient.runImagePlanner(
+                apiKey = apiKey,
+                model = resolvedModel,
+                title = title,
+                content = content,
+                module = module,
+                maxImages = maxImages,
+                language = language,
+                thinkingLevel = thinkingLevel
+            )
+            result.onSuccess { plan ->
+                _uiState.update {
+                    it.copy(
+                        isComposingAi = false,
+                        aiComposeError = null,
+                        lastAiPrompt = plan.usedPrompt
+                    )
+                }
+                val resolvedKey = postKey.trim().ifBlank { currentAiPostKey() }
+                viewModelScope.launch {
+                    localDb.saveImagePlan(resolvedKey, plan, emptyMap())
+                    localDb.addAiHistory(
+                        postKey = resolvedKey,
+                        toolType = "image_prompt",
+                        actionLabel = module.label,
+                        title = title,
+                        content = plan.toCopyableText()
+                    )
+                }
+                onResult(plan)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isComposingAi = false,
+                        aiComposeError = ErrorMapper.toUserMessage(err, "Gagal membuat perintah gambar AI.")
+                    )
+                }
+            }
+        }
+    }
+
+    private fun currentAiPostKey(): String {
+        return _uiState.value.editor.editingId?.takeIf { it.isNotBlank() } ?: "new_post"
+    }
+
+    fun loadAiImagePlan(postKey: String, onLoaded: (SavedAiImagePlan?) -> Unit) {
+        viewModelScope.launch {
+            onLoaded(localDb.loadImagePlan(postKey))
+        }
+    }
+
+    fun saveAiImagePlan(
+        postKey: String,
+        plan: AiImagePlanResult,
+        attachedUrls: Map<String, String>
+    ) {
+        viewModelScope.launch {
+            localDb.saveImagePlan(postKey, plan, attachedUrls)
+        }
+    }
+
+    fun deleteAiImagePlan(postKey: String) {
+        viewModelScope.launch {
+            localDb.deleteImagePlan(postKey)
+        }
+    }
+
+    fun loadRecentAiHistory(limit: Int = 20, onLoaded: (List<AiHistoryEntry>) -> Unit) {
+        viewModelScope.launch {
+            onLoaded(localDb.getRecentAiHistory(limit))
         }
     }
 

@@ -281,7 +281,7 @@ fun MainDashboardScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "AI Penulis & AI Editor",
+                        text = "AI Penulis, Editor & Gambar",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
