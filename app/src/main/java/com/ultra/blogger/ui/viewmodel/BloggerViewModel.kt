@@ -1660,7 +1660,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     localDb.addAiHistory(
                         postKey = currentAiPostKey(),
                         toolType = "writer",
-                        actionLabel = request.outputType.label,
+                        actionLabel = "Artikel",
                         title = request.topic,
                         content = historyContent
                     )
