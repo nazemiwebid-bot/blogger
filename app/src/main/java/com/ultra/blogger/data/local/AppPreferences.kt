@@ -79,6 +79,7 @@ data class AiComposerSettings(
 }
 
 data class LocalDraft(
+    val blogId: String = "",
     val title: String,
     val content: String,
     val labelsText: String,
@@ -116,6 +117,7 @@ class AppPreferences(private val context: Context) {
         val DRAFT_IS_PAGE = booleanPreferencesKey("draft_is_page")
         val DRAFT_EDITING_ID = stringPreferencesKey("draft_editing_id")
         val DRAFT_SAVED_AT_MS = longPreferencesKey("draft_saved_at_ms")
+        val DRAFT_BLOG_ID = stringPreferencesKey("draft_blog_id")
     }
 
     val selectedBlogId: Flow<String?> = context.dataStore.data.map { prefs ->
@@ -235,6 +237,7 @@ class AppPreferences(private val context: Context) {
     }
 
     suspend fun saveLocalDraft(
+        blogId: String,
         title: String,
         content: String,
         labelsText: String,
@@ -242,6 +245,11 @@ class AppPreferences(private val context: Context) {
         editingId: String?
     ) {
         context.dataStore.edit { prefs ->
+            if (blogId.isBlank()) {
+                prefs.remove(DRAFT_BLOG_ID)
+            } else {
+                prefs[DRAFT_BLOG_ID] = blogId
+            }
             prefs[DRAFT_TITLE] = title
             prefs[DRAFT_CONTENT] = content
             prefs[DRAFT_LABELS] = labelsText
@@ -262,6 +270,7 @@ class AppPreferences(private val context: Context) {
         val content = prefs[DRAFT_CONTENT] ?: ""
         if (savedAt == 0L || (title.isBlank() && content.isBlank())) return null
         return LocalDraft(
+            blogId = prefs[DRAFT_BLOG_ID] ?: "",
             title = title,
             content = content,
             labelsText = prefs[DRAFT_LABELS] ?: "",
@@ -279,6 +288,7 @@ class AppPreferences(private val context: Context) {
             prefs.remove(DRAFT_IS_PAGE)
             prefs.remove(DRAFT_EDITING_ID)
             prefs.remove(DRAFT_SAVED_AT_MS)
+            prefs.remove(DRAFT_BLOG_ID)
         }
     }
 }

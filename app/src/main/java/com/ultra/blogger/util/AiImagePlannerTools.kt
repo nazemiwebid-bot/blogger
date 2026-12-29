@@ -251,30 +251,22 @@ object AiImagePlannerTools {
 
             if (chosen != null) {
                 val insertPos = chosen.range.last + 1
-                html = html.substring(0, insertPos) + "
-" + block + "
-" + html.substring(insertPos)
+                html = html.substring(0, insertPos) + "\n" + block + "\n" + html.substring(insertPos)
             } else {
                 unmatchedBlocks.add(block)
             }
         }
 
         if (unmatchedBlocks.isNotEmpty()) {
-            val extra = unmatchedBlocks.joinToString("
-
-")
-            html = if (html.isBlank()) extra else "$html
-
-$extra"
+            val extra = unmatchedBlocks.joinToString("\n\n")
+            html = if (html.isBlank()) extra else "$html\n\n$extra"
         }
 
         val cleanFeaturedUrl = featuredUrl?.trim().orEmpty()
         if (cleanFeaturedUrl.isNotEmpty()) {
             val featuredBlock = buildBloggerImageHtml(cleanFeaturedUrl, featuredAlt, featuredCaption)
             if (featuredBlock.isNotEmpty()) {
-                html = if (html.isBlank()) featuredBlock else "$featuredBlock
-
-$html"
+                html = if (html.isBlank()) featuredBlock else "$featuredBlock\n\n$html"
             }
         }
 

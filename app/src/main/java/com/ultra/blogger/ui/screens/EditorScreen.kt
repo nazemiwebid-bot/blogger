@@ -173,7 +173,7 @@ fun EditorScreen(
     var imageAltLanguage by remember { mutableStateOf("Indonesia") }
     var imagePlanResult by remember(editor.sessionId) { mutableStateOf<AiImagePlanResult?>(null) }
     val attachedImageUrls = remember(editor.sessionId) { mutableStateMapOf<String, String>() }
-    val aiPostKey = editor.editingId?.takeIf { it.isNotBlank() } ?: if (isPage) "new_page" else "new_post"
+    val aiPostKey = viewModel.buildAiPostKey(uiState.selectedBlog?.id, editor.editingId, isPage)
 
     LaunchedEffect(editor.sessionId, aiPostKey) {
         viewModel.loadAiImagePlan(aiPostKey) { saved ->

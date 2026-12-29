@@ -426,6 +426,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 selectedBlog = blog,
+                pendingLocalDraft = null,
                 blogStats = BlogStats(),
                 posts = emptyList(),
                 pages = emptyList(),
@@ -893,6 +894,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         if (editor.title.isBlank() && editor.content.isBlank()) return
         viewModelScope.launch {
             prefs.saveLocalDraft(
+                blogId = _uiState.value.selectedBlog?.id.orEmpty(),
                 title = editor.title,
                 content = editor.content,
                 labelsText = editor.labelsText,
@@ -949,7 +951,12 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             val savedDraft = prefs.getLocalDraft()
             _uiState.update { state ->
                 if (state.editor.sessionId == newSessionId) {
-                    state.copy(pendingLocalDraft = savedDraft?.takeIf { d -> !d.isPage })
+                    val activeBlogId = state.selectedBlog?.id.orEmpty()
+                    state.copy(
+                        pendingLocalDraft = savedDraft?.takeIf { d ->
+                            !d.isPage && (d.blogId.isBlank() || activeBlogId.isBlank() || d.blogId == activeBlogId)
+                        }
+                    )
                 } else {
                     state
                 }
@@ -992,7 +999,12 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             val savedDraft = prefs.getLocalDraft()
             _uiState.update { state ->
                 if (state.editor.sessionId == newSessionId) {
-                    state.copy(pendingLocalDraft = savedDraft?.takeIf { d -> d.isPage })
+                    val activeBlogId = state.selectedBlog?.id.orEmpty()
+                    state.copy(
+                        pendingLocalDraft = savedDraft?.takeIf { d ->
+                            d.isPage && (d.blogId.isBlank() || activeBlogId.isBlank() || d.blogId == activeBlogId)
+                        }
+                    )
                 } else {
                     state
                 }
@@ -1106,7 +1118,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     asDraft = asDraft,
                     scheduledPublishIso = scheduledPublishIso,
                     onDraftCreated = { draftId ->
-                        viewModelScope.launch { localDb.moveImagePlan("new_post", draftId) }
+                        viewModelScope.launch { localDb.moveImagePlan(buildAiPostKey(blogId, null, false), buildAiPostKey(blogId, draftId, false)) }
                         _uiState.update { state ->
                             state.copy(editor = state.editor.copy(editingId = draftId))
                         }
@@ -1117,7 +1129,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             result.onSuccess {
                 prefs.clearLocalDraft()
                 if (editor.editingId.isNullOrBlank()) {
-                    localDb.deleteImagePlan(if (isPage) "new_page" else "new_post")
+                    localDb.deleteImagePlan(buildAiPostKey(blogId, null, isPage))
                 }
                 val msg = when {
                     !scheduledPublishIso.isNullOrBlank() -> "Postingan berhasil dijadwalkan!"
@@ -1274,7 +1286,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             try {
                 repository.deletePost(blogId, postId, useTrash = useTrash)
                     .onSuccess {
-                        localDb.deleteImagePlan(postId)
+                        localDb.deleteImagePlan(buildAiPostKey(blogId, postId, false))
                         val baseMessage = if (useTrash) {
                             "Postingan dipindahkan ke sampah."
                         } else {
@@ -1342,7 +1354,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
             try {
                 repository.deletePage(blogId, pageId, useTrash = useTrash)
                     .onSuccess {
-                        localDb.deleteImagePlan(pageId)
+                        localDb.deleteImagePlan(buildAiPostKey(blogId, pageId, true))
                         val baseMessage = if (useTrash) {
                             "Halaman dipindahkan ke sampah."
                         } else {
@@ -1834,8 +1846,16 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun currentAiPostKey(): String {
-        return _uiState.value.editor.editingId?.takeIf { it.isNotBlank() } ?: "new_post"
+    fun buildAiPostKey(blogId: String?, editingId: String?, isPage: Boolean): String {
+        val safeBlog = blogId?.trim()?.takeIf { it.isNotBlank() } ?: "default_blog"
+        val safeItem = editingId?.trim()?.takeIf { it.isNotBlank() }
+            ?: if (isPage) "new_page" else "new_post"
+        return "${safeBlog}_$safeItem"
+    }
+
+    private fun currentAiPostKey(isPage: Boolean = false): String {
+        val state = _uiState.value
+        return buildAiPostKey(state.selectedBlog?.id, state.editor.editingId, isPage)
     }
 
     fun loadAiImagePlan(postKey: String, onLoaded: (SavedAiImagePlan?) -> Unit) {

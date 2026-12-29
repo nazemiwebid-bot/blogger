@@ -319,8 +319,7 @@ object AiWriterTools {
             lines.add("Tugas: tulis artikel lengkap dengan panjang sekitar $length.")
             lines.add("Struktur wajib:")
             lines.add("  • Pembuka (hook kuat 2-3 kalimat + gambaran singkat isi artikel)")
-            lines.add("  • Minimal 4 bagian utama H2, masing-masing dengan 1-2 sub-topik H3")
-            lines.add("  • Minimal 1 daftar poin atau bernomor agar teks mudah dipindai")
+            lines.add("  • Minimal 4 bagian utama H2, gunakan sub-topik H3, daftar poin, atau bernomor sesuai kebutuhan")
             lines.add("  • Bagian penutup berisi rangkuman dan CTA yang natural")
             lines.add("Kepadatan kata kunci: sekitar 1-2% dari total kata, tersebar secara alami di H2, paragraf pertama, dan penutup.")
         }
