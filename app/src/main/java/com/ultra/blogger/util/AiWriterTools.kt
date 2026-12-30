@@ -12,169 +12,32 @@ data class AiKeywordSuggestion(
     val intent: String = ""
 )
 
-data class AiWriterPreset(
-    val key: String,
-    val label: String,
-    val tone: String,
-    val goal: String,
-    val pov: String,
-    val formality: String,
-    val length: String,
-    val structure: String,
-    val cta: String,
-    val examples: String,
-    val contentType: String,
-    val instruction: String
-)
-
 data class AiWriterRequest(
     val topic: String,
     val keyword: String = "",
     val audience: String = "",
-    val presetLabel: String = "Kustom",
     val tone: String = "Edukatif dan jelas",
     val goal: String = "Mengedukasi pembaca",
     val pov: String = "Orang pertama jamak: kita",
-    val formality: String = "Santai dan ramah",
+    val formality: String = "Santai",
     val length: String = "1000-1400 kata",
     val language: String = "Indonesia",
     val structure: String = "Artikel lengkap dengan pembuka, pembahasan inti, dan penutup",
     val cta: String = "Sertakan ajakan bertindak (CTA) yang halus dan relevan",
     val examples: String = "Ya, sertakan contoh nyata",
-    val contentType: String = "Umum",
     val instruction: String = ""
 )
 
 object AiWriterTools {
 
-    val presets: List<AiWriterPreset> = listOf(
-        AiWriterPreset(
-            key = "custom",
-            label = "Kustom",
-            tone = "Edukatif dan jelas",
-            goal = "Mengedukasi pembaca",
-            pov = "Orang pertama jamak: kita",
-            formality = "Santai dan ramah",
-            length = "1000-1400 kata",
-            structure = "Artikel lengkap dengan pembuka, pembahasan inti, dan penutup",
-            cta = "Sertakan ajakan bertindak (CTA) yang halus dan relevan",
-            examples = "Ya, sertakan contoh nyata",
-            contentType = "Umum",
-            instruction = ""
-        ),
-        AiWriterPreset(
-            key = "entertainment",
-            label = "Artikel Hiburan",
-            tone = "Enerjik dan dinamis",
-            goal = "Menghibur pembaca",
-            pov = "Orang ketiga netral",
-            formality = "Santai dan ramah",
-            length = "800-1200 kata",
-            structure = "Artikel hiburan dengan pembuka yang kuat, cerita inti, sorotan fakta menarik, dan penutup yang memikat",
-            cta = "Sertakan ajakan bertindak (CTA) yang halus dan relevan",
-            examples = "Ya, sertakan contoh nyata",
-            contentType = "Hiburan",
-            instruction = "Tulis seperti redaksi hiburan online: pembuka cepat, bahasa yang mengalir, tetap akurat, dan mudah dipindai."
-        ),
-        AiWriterPreset(
-            key = "product_review",
-            label = "Review Produk",
-            tone = "Netral dan objektif",
-            goal = "Membantu keputusan pembelian",
-            pov = "Orang ketiga netral",
-            formality = "Seimbang antara santai dan profesional",
-            length = "700-900 kata",
-            structure = "Ulasan produk berisi pengantar, spesifikasi, kelebihan, kekurangan, siapa yang cocok, dan kesimpulan",
-            cta = "Sertakan ajakan bertindak (CTA) yang kuat dan persuasif",
-            examples = "Ya, sertakan contoh nyata",
-            contentType = "Review Produk",
-            instruction = "Bahas kelebihan dan kekurangan secara seimbang. Sertakan penilaian praktis, hindari klaim berlebihan."
-        ),
-        AiWriterPreset(
-            key = "blog_casual",
-            label = "Blog Santai",
-            tone = "Santai, akrab, dan ringan",
-            goal = "Meningkatkan minat baca dan durasi kunjungan",
-            pov = "Orang pertama jamak: kita",
-            formality = "Santai dan ramah",
-            length = "1000-1400 kata",
-            structure = "Artikel blog yang mengalir dengan pembuka menarik, isi ringan, contoh sederhana, dan penutup akrab",
-            cta = "Sertakan ajakan bertindak (CTA) yang halus dan relevan",
-            examples = "Ya, sertakan contoh nyata",
-            contentType = "Gaya Hidup",
-            instruction = "Gunakan bahasa yang akrab, langsung ke inti, dan enak dibaca."
-        ),
-        AiWriterPreset(
-            key = "landing_page",
-            label = "Copywriting Landing Page",
-            tone = "Persuasif dan meyakinkan",
-            goal = "Mendorong tindakan (klik, daftar, beli)",
-            pov = "Orang kedua: Anda",
-            formality = "Formal dan profesional",
-            length = "700-900 kata",
-            structure = "Copy landing page dengan tajuk utama, masalah-solusi, manfaat, bukti sosial, penawaran, dan CTA",
-            cta = "Sertakan ajakan bertindak (CTA) yang kuat dan persuasif",
-            examples = "Ya, sertakan contoh nyata",
-            contentType = "Landing Page",
-            instruction = "Tulis dengan pola problem-agitate-solve, tonjolkan manfaat utama."
-        ),
-        AiWriterPreset(
-            key = "seo_edu",
-            label = "Artikel Edukasi SEO",
-            tone = "Edukatif dan jelas",
-            goal = "Mengedukasi pembaca",
-            pov = "Orang kedua: Anda",
-            formality = "Seimbang antara santai dan profesional",
-            length = "1000-1400 kata",
-            structure = "Artikel edukatif dengan H2/H3, definisi, langkah-langkah, contoh, daftar poin, dan penutup",
-            cta = "Sertakan ajakan bertindak (CTA) yang halus dan relevan",
-            examples = "Ya, sertakan contoh nyata",
-            contentType = "Edukasi / SEO",
-            instruction = "Fokus pada keterbacaan, alur logis, dan kejelasan konsep."
-        ),
-        AiWriterPreset(
-            key = "news",
-            label = "Artikel Berita",
-            tone = "Jurnalistik dan faktual",
-            goal = "Menyampaikan berita atau fakta terkini",
-            pov = "Orang ketiga netral",
-            formality = "Formal dan profesional",
-            length = "500-700 kata",
-            structure = "Artikel berita dengan lead kuat (5W1H), isi berita, dan penutup",
-            cta = "Tidak perlu CTA",
-            examples = "Tidak perlu contoh",
-            contentType = "Berita / Isu Terkini",
-            instruction = "Gunakan piramida terbalik: lead ringkas yang menjawab 5W1H, lalu detail pendukung."
-        ),
-        AiWriterPreset(
-            key = "press_release",
-            label = "Press Release",
-            tone = "Formal dan korporat",
-            goal = "Membangun kesadaran merek dan kepercayaan",
-            pov = "Orang ketiga netral",
-            formality = "Formal dan profesional",
-            length = "500-700 kata",
-            structure = "Siaran pers dengan judul, tanggal & kota, lead 5W1H, rincian, kutipan narasumber, dan profil singkat perusahaan",
-            cta = "Tidak perlu CTA",
-            examples = "Tidak perlu contoh",
-            contentType = "Press Release",
-            instruction = "Tulis dalam format siaran pers resmi. Sertakan [KUTIPAN NARASUMBER] dan [KONTAK MEDIA] jika tidak diberikan."
-        ),
-        AiWriterPreset(
-            key = "social_caption",
-            label = "Caption Sosial Media",
-            tone = "Lucu, cerdas, dan playful",
-            goal = "Memancing diskusi dan komentar",
-            pov = "Orang kedua: Anda",
-            formality = "Santai dan ramah",
-            length = "150-300 kata",
-            structure = "Caption singkat dengan hook pembuka, pesan inti, dan CTA singkat",
-            cta = "Sertakan ajakan bertindak (CTA) yang kuat dan persuasif",
-            examples = "Ya, sertakan contoh nyata",
-            contentType = "Media Sosial",
-            instruction = "Buat 3 variasi caption: (1) Formal, (2) Santai, (3) Energik. Setiap caption diakhiri 5-8 hashtag relevan."
-        )
-    )
+    const val DEFAULT_TONE = "Edukatif dan jelas"
+    const val DEFAULT_GOAL = "Mengedukasi pembaca"
+    const val DEFAULT_POV = "Orang pertama jamak: kita"
+    const val DEFAULT_FORMALITY = "Santai"
+    const val DEFAULT_LENGTH = "1000-1400 kata"
+    const val DEFAULT_STRUCTURE = "Artikel lengkap dengan pembuka, pembahasan inti, dan penutup"
+    const val DEFAULT_CTA = "Sertakan ajakan bertindak (CTA) yang halus dan relevan"
+    const val DEFAULT_EXAMPLES = "Ya, sertakan contoh nyata"
 
     val tones: List<Pair<String, String>> = listOf(
         "Edukatif dan jelas" to "Edukatif dan jelas",
@@ -203,12 +66,6 @@ object AiWriterTools {
         "SEO-friendly dan natural" to "SEO-friendly dan natural"
     )
 
-    val contentTypes: List<String> = listOf(
-        "Umum", "Hiburan", "Berita / Isu Terkini", "Gaya Hidup", "Teknologi",
-        "Bisnis", "Keuangan", "Kesehatan", "Wisata", "Kuliner", "Olahraga",
-        "Review Produk", "Edukasi / SEO", "Landing Page", "Press Release", "Media Sosial"
-    )
-
     val goals: List<String> = listOf(
         "Mengedukasi pembaca",
         "Menyampaikan berita atau fakta terkini",
@@ -234,6 +91,7 @@ object AiWriterTools {
     )
 
     val formalityOptions: List<String> = listOf(
+        "Santai",
         "Santai dan ramah",
         "Seimbang antara santai dan profesional",
         "Formal dan profesional",
@@ -327,18 +185,15 @@ Aturan penting:
 
     fun buildTopicSuggestionsPrompt(
         keyword: String,
-        contentType: String = "Umum",
         language: String = "Indonesia",
         goal: String = ""
     ): String {
         val kw = keyword.trim()
         val lang = language.trim().ifBlank { "Indonesia" }
-        val type = contentType.trim().ifBlank { "Umum" }
         val lines = mutableListOf(
             "Anda adalah ahli strategi konten berpengalaman. Buat tepat 10 saran topik artikel yang menarik.",
             "",
             "Kata kunci utama: $kw",
-            "Jenis konten: $type",
             "Bahasa output: $lang"
         )
         if (goal.trim().isNotEmpty()) {

@@ -148,20 +148,10 @@ fun EditorScreen(
     }
     var aiResult by remember(editor.sessionId) { mutableStateOf<EditorAiResult?>(null) }
     val savedAiDefaults = uiState.aiSettings
-    val defaultWriterPreset = remember(savedAiDefaults.defaultWriterPresetKey) {
-        AiWriterTools.presets.firstOrNull { it.key == savedAiDefaults.defaultWriterPresetKey }
-            ?: AiWriterTools.presets.first()
-    }
-    var writerPresetKey by remember(savedAiDefaults.defaultWriterPresetKey) {
-        mutableStateOf(defaultWriterPreset.key)
-    }
     var writerTopic by remember(editor.sessionId) { mutableStateOf("") }
     var writerKeyword by remember(editor.sessionId) { mutableStateOf("") }
     var writerAudience by remember(editor.sessionId, savedAiDefaults.defaultWriterAudience) {
         mutableStateOf(savedAiDefaults.defaultWriterAudience)
-    }
-    var writerContentType by remember(savedAiDefaults.defaultWriterContentType) {
-        mutableStateOf(savedAiDefaults.defaultWriterContentType)
     }
     var writerTone by remember(savedAiDefaults.defaultWriterTone) {
         mutableStateOf(savedAiDefaults.defaultWriterTone)
@@ -190,9 +180,7 @@ fun EditorScreen(
     var writerLanguage by remember(savedAiDefaults.defaultWriterLanguage) {
         mutableStateOf(savedAiDefaults.defaultWriterLanguage)
     }
-    var writerInstruction by remember(savedAiDefaults.defaultWriterPresetKey) {
-        mutableStateOf(defaultWriterPreset.instruction)
-    }
+    var writerInstruction by remember { mutableStateOf("") }
     var topicSuggestions by remember(editor.sessionId) { mutableStateOf<List<AiTopicSuggestion>>(emptyList()) }
     var keywordSuggestions by remember(editor.sessionId) { mutableStateOf<List<AiKeywordSuggestion>>(emptyList()) }
     var showAdvancedWriter by remember { mutableStateOf(false) }
@@ -904,14 +892,11 @@ fun EditorScreen(
         val liveTitle = editor.title.trim()
         val liveContent = if (isHtmlMode) editor.content else writerField.text
         val liveCharCount = liveContent.trim().length
-        val selectedWriterPreset = AiWriterTools.presets.firstOrNull { it.key == writerPresetKey }
-            ?: AiWriterTools.presets.first()
         val selectedToneLabel = AiWriterTools.tones.firstOrNull { it.first == writerTone }?.second ?: writerTone
         val writerRequest = AiWriterRequest(
             topic = writerTopic.trim(),
             keyword = writerKeyword.trim(),
             audience = writerAudience.trim(),
-            presetLabel = selectedWriterPreset.label,
             tone = writerTone,
             goal = writerGoal,
             pov = writerPov,
@@ -921,7 +906,6 @@ fun EditorScreen(
             structure = writerStructure,
             cta = writerCta,
             examples = writerExamples,
-            contentType = writerContentType,
             instruction = writerInstruction.trim()
         )
         val hasEditorInput = liveTitle.isNotEmpty() || liveContent.trim().isNotEmpty() || aiInstructionInput.trim().isNotEmpty()
@@ -1085,7 +1069,6 @@ fun EditorScreen(
                                             keywordSuggestions = emptyList()
                                             viewModel.suggestWriterTopics(
                                                 keyword = writerKeyword.trim(),
-                                                contentType = writerContentType,
                                                 language = writerLanguage.trim().ifBlank { "Indonesia" },
                                                 goal = writerGoal,
                                                 modelId = activeModel,
@@ -1282,36 +1265,6 @@ fun EditorScreen(
                                     text = "Gaya & Format",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary
-                                )
-                                CompactDropdownField(
-                                    label = "Preset Gaya",
-                                    selectedText = selectedWriterPreset.label,
-                                    options = AiWriterTools.presets.map { it.label },
-                                    enabled = !uiState.isComposingAi,
-                                    onSelect = { chosenLabel ->
-                                        val preset = AiWriterTools.presets.firstOrNull { it.label == chosenLabel }
-                                            ?: return@CompactDropdownField
-                                        writerPresetKey = preset.key
-                                        writerTone = preset.tone
-                                        writerGoal = preset.goal
-                                        writerPov = preset.pov
-                                        writerFormality = preset.formality
-                                        writerLength = preset.length
-                                        writerStructure = preset.structure
-                                        writerCta = preset.cta
-                                        writerExamples = preset.examples
-                                        writerContentType = preset.contentType
-                                        writerInstruction = preset.instruction
-                                        aiResult = null
-                                        viewModel.clearAiComposeError()
-                                    }
-                                )
-                                CompactDropdownField(
-                                    label = "Jenis Konten",
-                                    selectedText = writerContentType,
-                                    options = AiWriterTools.contentTypes,
-                                    enabled = !uiState.isComposingAi,
-                                    onSelect = { writerContentType = it }
                                 )
                                 CompactDropdownField(
                                     label = "Nada Tulisan",

@@ -137,7 +137,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     init {
         viewModelScope.launch {
             val autoLogin = prefs.autoLoginEnabled.firstOrNull() ?: false
-            val savedSection = prefs.getActiveSection().coerceIn(0, 2)
+            val savedSection = prefs.getActiveSection().coerceIn(0, 3)
             val savedSortOrder = prefs.getPostSortOrder()
             val savedAiSettings = prefs.getAiComposerSettings()
             val savedCachedModels = decodeCachedModels(prefs.getCachedAiModelsJson())
@@ -174,7 +174,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setActiveSection(section: Int) {
-        val safeSection = section.coerceIn(0, 2)
+        val safeSection = section.coerceIn(0, 3)
         _uiState.update { it.copy(activeSection = safeSection) }
         viewModelScope.launch {
             prefs.saveActiveSection(safeSection)
@@ -316,8 +316,11 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                     }
                     return@onSuccess
                 }
-                val savedBlogId = prefs.selectedBlogId.firstOrNull()
-                val chosen = blogs.find { it.id == savedBlogId } ?: blogs.first()
+                val savedBlogId = (_uiState.value.selectedBlog?.id?.takeIf { it.isNotBlank() }
+                    ?: prefs.getSelectedBlogIdSync()
+                    ?: prefs.selectedBlogId.firstOrNull())?.trim()
+                val chosen = blogs.find { it.id.trim() == savedBlogId } ?: blogs.first()
+                prefs.saveSelectedBlogIdSync(chosen.id)
                 _uiState.update {
                     it.copy(
                         isAuthenticated = true,
@@ -408,6 +411,7 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                         infoMessage = "Blog \"${blog.name}\" berhasil dimuat."
                     )
                 }
+                prefs.saveSelectedBlogIdSync(blog.id)
                 prefs.saveSelectedBlogId(blog.id)
                 refreshAllForSelectedBlog()
             }.onFailure { err ->
@@ -422,7 +426,9 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun selectBlog(blog: Blog) {
+        loadBlogsJob?.cancel()
         cancelDataJobs()
+        prefs.saveSelectedBlogIdSync(blog.id)
         _uiState.update {
             it.copy(
                 selectedBlog = blog,
@@ -1679,7 +1685,6 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
 
     fun suggestWriterTopics(
         keyword: String,
-        contentType: String,
         language: String,
         goal: String,
         modelId: String,
@@ -1704,7 +1709,6 @@ class BloggerViewModel(application: Application) : AndroidViewModel(application)
                 apiKey = apiKey,
                 model = resolvedModel,
                 keyword = keyword,
-                contentType = contentType,
                 language = language,
                 goal = goal,
                 thinkingLevel = thinkingLevel

@@ -332,7 +332,6 @@ object AiComposerClient {
         apiKey: String,
         model: String,
         keyword: String,
-        contentType: String = "Umum",
         language: String = "Indonesia",
         goal: String = "",
         thinkingLevel: ThinkingLevel = ThinkingLevel.MEDIUM
@@ -352,7 +351,6 @@ object AiComposerClient {
             val resolvedModel = model.trim().ifBlank { DEFAULT_MODEL }
             val prompt = AiWriterTools.buildTopicSuggestionsPrompt(
                 keyword = keyword,
-                contentType = contentType,
                 language = language,
                 goal = goal
             )

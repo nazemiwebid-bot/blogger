@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Check
@@ -109,7 +110,8 @@ fun MainDashboardScreen(
     val sectionTitle = when (selectedTab) {
         0 -> "Postingan"
         1 -> "Halaman"
-        else -> "Komentar"
+        2 -> "Komentar"
+        else -> "Statistik"
     }
 
     ModalNavigationDrawer(
@@ -227,6 +229,17 @@ fun MainDashboardScreen(
                         selected = selectedTab == 2 && uiState.selectedBlog != null,
                         onClick = {
                             viewModel.setActiveSection(2)
+                            scope.launch { drawerState.close() }
+                        },
+                        colors = drawerItemColors,
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                    )
+                    NavigationDrawerItem(
+                        icon = { Icon(Icons.Default.BarChart, contentDescription = null) },
+                        label = { Text("Statistik") },
+                        selected = selectedTab == 3 && uiState.selectedBlog != null,
+                        onClick = {
+                            viewModel.setActiveSection(3)
                             scope.launch { drawerState.close() }
                         },
                         colors = drawerItemColors,
@@ -408,7 +421,6 @@ fun MainDashboardScreen(
                     when (selectedTab) {
                         0 -> PostsScreen(
                             posts = uiState.posts,
-                            blogStats = uiState.blogStats,
                             currentFilter = uiState.postFilter,
                             currentSortOrder = uiState.postSortOrder,
                             selectedLabel = uiState.selectedLabelFilter,
@@ -464,6 +476,10 @@ fun MainDashboardScreen(
                             onMarkSpam = viewModel::markCommentAsSpam,
                             onRemoveContent = viewModel::removeCommentContent,
                             onDelete = viewModel::deleteComment
+                        )
+                        3 -> StatsScreen(
+                            blogName = uiState.selectedBlog?.name.orEmpty(),
+                            stats = uiState.blogStats
                         )
                     }
                 }

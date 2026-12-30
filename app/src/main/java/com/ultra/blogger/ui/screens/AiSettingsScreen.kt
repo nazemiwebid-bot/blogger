@@ -44,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,8 +88,6 @@ fun AiSettingsScreen(
     var backupStatus by remember { mutableStateOf<String?>(null) }
 
     // Default form AI Penulis
-    var defPresetKey by remember { mutableStateOf(currentSettings.defaultWriterPresetKey) }
-    var defContentType by remember { mutableStateOf(currentSettings.defaultWriterContentType) }
     var defTone by remember { mutableStateOf(currentSettings.defaultWriterTone) }
     var defGoal by remember { mutableStateOf(currentSettings.defaultWriterGoal) }
     var defPov by remember { mutableStateOf(currentSettings.defaultWriterPov) }
@@ -105,14 +104,35 @@ fun AiSettingsScreen(
     var defImageModule by remember { mutableStateOf(currentSettings.resolvedImageModule()) }
     var defImageMaxCount by remember { mutableStateOf(currentSettings.defaultImageMaxCount) }
     var defImageAltLanguage by remember { mutableStateOf(currentSettings.defaultImageAltLanguage) }
+    var isDirty by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentSettings) {
+        if (!isDirty) {
+            geminiKey = currentSettings.geminiApiKey
+            geminiModel = currentSettings.geminiModel
+            thinkingLevel = currentSettings.resolvedThinkingLevel()
+            defTone = currentSettings.defaultWriterTone
+            defGoal = currentSettings.defaultWriterGoal
+            defPov = currentSettings.defaultWriterPov
+            defFormality = currentSettings.defaultWriterFormality
+            defLength = currentSettings.defaultWriterLength
+            defStructure = currentSettings.defaultWriterStructure
+            defCta = currentSettings.defaultWriterCta
+            defExamples = currentSettings.defaultWriterExamples
+            defLanguage = currentSettings.defaultWriterLanguage
+            defAudience = currentSettings.defaultWriterAudience
+            promptTemplate = currentSettings.writerPromptTemplate.ifBlank { AiWriterTools.DEFAULT_PROMPT_TEMPLATE }
+            defImageModule = currentSettings.resolvedImageModule()
+            defImageMaxCount = currentSettings.defaultImageMaxCount
+            defImageAltLanguage = currentSettings.defaultImageAltLanguage
+        }
+    }
 
     fun buildDraftSettings(): AiComposerSettings {
         return AiComposerSettings(
             geminiApiKey = geminiKey.trim(),
             geminiModel = geminiModel.trim(),
             thinkingLevel = thinkingLevel.apiValue,
-            defaultWriterPresetKey = defPresetKey,
-            defaultWriterContentType = defContentType,
             defaultWriterTone = defTone,
             defaultWriterGoal = defGoal,
             defaultWriterPov = defPov,
@@ -130,21 +150,8 @@ fun AiSettingsScreen(
         )
     }
 
-    fun applyPresetDefaults(presetKey: String) {
-        val preset = AiWriterTools.presets.firstOrNull { it.key == presetKey } ?: return
-        defPresetKey = preset.key
-        defContentType = preset.contentType
-        defTone = preset.tone
-        defGoal = preset.goal
-        defPov = preset.pov
-        defFormality = preset.formality
-        defLength = preset.length
-        defStructure = preset.structure
-        defCta = preset.cta
-        defExamples = preset.examples
-    }
-
     fun saveAll() {
+        isDirty = false
         viewModel.saveAiSettings(buildDraftSettings())
         scope.launch { snackbarHostState.showSnackbar("Pengaturan AI berhasil disimpan.") }
     }
@@ -175,8 +182,6 @@ fun AiSettingsScreen(
                 geminiKey = restored.geminiApiKey
                 geminiModel = restored.geminiModel
                 thinkingLevel = restored.resolvedThinkingLevel()
-                defPresetKey = restored.defaultWriterPresetKey
-                defContentType = restored.defaultWriterContentType
                 defTone = restored.defaultWriterTone
                 defGoal = restored.defaultWriterGoal
                 defPov = restored.defaultWriterPov
@@ -202,8 +207,6 @@ fun AiSettingsScreen(
         }
     }
 
-    val selectedPresetLabel = AiWriterTools.presets.firstOrNull { it.key == defPresetKey }?.label
-        ?: AiWriterTools.presets.first().label
     val selectedToneLabel = AiWriterTools.tones.firstOrNull { it.first == defTone }?.second ?: defTone
 
     Scaffold(
@@ -255,7 +258,7 @@ fun AiSettingsScreen(
                     )
                     OutlinedTextField(
                         value = geminiKey,
-                        onValueChange = { geminiKey = it },
+                        onValueChange = { isDirty = true; geminiKey = it },
                         label = { Text("API Key Google Gemini") },
                         singleLine = true,
                         visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
@@ -285,7 +288,7 @@ fun AiSettingsScreen(
                         ) {
                             OutlinedTextField(
                                 value = geminiModel,
-                                onValueChange = { geminiModel = it },
+                                onValueChange = { isDirty = true; geminiModel = it },
                                 label = { Text("Model AI (Gemini 3+)") },
                                 placeholder = { Text(AiComposerClient.DEFAULT_MODEL) },
                                 singleLine = true,
@@ -403,7 +406,7 @@ fun AiSettingsScreen(
                     )
                     OutlinedTextField(
                         value = promptTemplate,
-                        onValueChange = { promptTemplate = it },
+                        onValueChange = { isDirty = true; promptTemplate = it },
                         label = { Text("Template Prompt") },
                         minLines = 10,
                         maxLines = 22,
@@ -430,17 +433,6 @@ fun AiSettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     CompactDropdownField(
-                        label = "Preset Gaya",
-                        selectedText = selectedPresetLabel,
-                        options = AiWriterTools.presets.map { it.label },
-                        enabled = true,
-                        onSelect = { label ->
-                            AiWriterTools.presets.firstOrNull { it.label == label }?.let {
-                                applyPresetDefaults(it.key)
-                            }
-                        }
-                    )
-                    CompactDropdownField(
                         label = "Nada Tulisan",
                         selectedText = selectedToneLabel,
                         options = AiWriterTools.tones.map { it.second },
@@ -455,13 +447,6 @@ fun AiSettingsScreen(
                         options = AiWriterTools.lengths,
                         enabled = true,
                         onSelect = { defLength = it }
-                    )
-                    CompactDropdownField(
-                        label = "Jenis Konten",
-                        selectedText = defContentType,
-                        options = AiWriterTools.contentTypes,
-                        enabled = true,
-                        onSelect = { defContentType = it }
                     )
                     CompactDropdownField(
                         label = "Tujuan Konten",
@@ -507,14 +492,14 @@ fun AiSettingsScreen(
                     )
                     OutlinedTextField(
                         value = defLanguage,
-                        onValueChange = { defLanguage = it },
+                        onValueChange = { isDirty = true; defLanguage = it },
                         label = { Text("Bahasa Output Default") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = defAudience,
-                        onValueChange = { defAudience = it },
+                        onValueChange = { isDirty = true; defAudience = it },
                         label = { Text("Target Pembaca Default (opsional)") },
                         placeholder = { Text("Misal: umum, pemula, pekerja kantoran") },
                         singleLine = true,
@@ -562,7 +547,7 @@ fun AiSettingsScreen(
                     )
                     OutlinedTextField(
                         value = defImageAltLanguage,
-                        onValueChange = { defImageAltLanguage = it },
+                        onValueChange = { isDirty = true; defImageAltLanguage = it },
                         label = { Text("Bahasa Alt Text & Caption Default") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()

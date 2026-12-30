@@ -18,16 +18,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,14 +47,12 @@ import androidx.compose.ui.unit.dp
 import com.ultra.blogger.data.model.Post
 import com.ultra.blogger.ui.components.ItemActionsMenu
 import com.ultra.blogger.ui.components.StatusBadge
-import com.ultra.blogger.ui.viewmodel.BlogStats
 import com.ultra.blogger.util.HtmlFormatter
 import com.ultra.blogger.util.PostStatsHelper
 
 @Composable
 fun PostsScreen(
     posts: List<Post>,
-    blogStats: BlogStats,
     currentFilter: String,
     currentSortOrder: String,
     selectedLabel: String?,
@@ -118,7 +113,6 @@ fun PostsScreen(
     ) {
         item {
             Spacer(modifier = Modifier.height(4.dp))
-            TotalBlogStatsCard(stats = blogStats)
         }
 
         item {
@@ -373,73 +367,3 @@ fun PostsScreen(
     }
 }
 
-@Composable
-private fun TotalBlogStatsCard(stats: BlogStats) {
-    fun formatCount(value: Int, isExact: Boolean): String {
-        val base = PostStatsHelper.formatNumber(value)
-        return if (isExact || value == 0) base else "$base+"
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Default.BarChart,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "Statistik Total Blog",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-
-            if (stats.isPageViewsAvailable) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    StatColumn("Total Tayangan", PostStatsHelper.formatNumber(stats.viewsAllTime))
-                    StatColumn("30 Hari", PostStatsHelper.formatNumber(stats.views30Days))
-                    StatColumn("7 Hari", PostStatsHelper.formatNumber(stats.views7Days))
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.2f))
-                Spacer(modifier = Modifier.height(10.dp))
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                StatColumn("Postingan", formatCount(stats.totalPosts, stats.totalPostsIsExact))
-                StatColumn("Halaman", formatCount(stats.totalPages, stats.totalPagesIsExact))
-                StatColumn("Komentar", formatCount(stats.totalComments, stats.totalCommentsIsExact))
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatColumn(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onPrimaryContainer
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-        )
-    }
-}

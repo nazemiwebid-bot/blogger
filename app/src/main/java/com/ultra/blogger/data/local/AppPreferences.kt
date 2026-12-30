@@ -23,16 +23,14 @@ data class AiComposerSettings(
     val geminiModel: String = "",
     val thinkingLevel: String = ThinkingLevel.MEDIUM.apiValue,
     // Default form AI Penulis
-    val defaultWriterPresetKey: String = AiWriterTools.presets.first().key,
-    val defaultWriterContentType: String = AiWriterTools.presets.first().contentType,
-    val defaultWriterTone: String = AiWriterTools.presets.first().tone,
-    val defaultWriterGoal: String = AiWriterTools.presets.first().goal,
-    val defaultWriterPov: String = AiWriterTools.presets.first().pov,
-    val defaultWriterFormality: String = AiWriterTools.presets.first().formality,
-    val defaultWriterLength: String = AiWriterTools.presets.first().length,
-    val defaultWriterStructure: String = AiWriterTools.presets.first().structure,
-    val defaultWriterCta: String = AiWriterTools.presets.first().cta,
-    val defaultWriterExamples: String = AiWriterTools.presets.first().examples,
+    val defaultWriterTone: String = AiWriterTools.DEFAULT_TONE,
+    val defaultWriterGoal: String = AiWriterTools.DEFAULT_GOAL,
+    val defaultWriterPov: String = AiWriterTools.DEFAULT_POV,
+    val defaultWriterFormality: String = AiWriterTools.DEFAULT_FORMALITY,
+    val defaultWriterLength: String = AiWriterTools.DEFAULT_LENGTH,
+    val defaultWriterStructure: String = AiWriterTools.DEFAULT_STRUCTURE,
+    val defaultWriterCta: String = AiWriterTools.DEFAULT_CTA,
+    val defaultWriterExamples: String = AiWriterTools.DEFAULT_EXAMPLES,
     val defaultWriterLanguage: String = "Indonesia",
     val defaultWriterAudience: String = "",
     val writerPromptTemplate: String = "",
@@ -59,8 +57,6 @@ data class AiComposerSettings(
             .put("geminiApiKey", geminiApiKey)
             .put("geminiModel", geminiModel)
             .put("thinkingLevel", resolvedThinkingLevel().apiValue)
-            .put("defaultWriterPresetKey", defaultWriterPresetKey)
-            .put("defaultWriterContentType", defaultWriterContentType)
             .put("defaultWriterTone", defaultWriterTone)
             .put("defaultWriterGoal", defaultWriterGoal)
             .put("defaultWriterPov", defaultWriterPov)
@@ -104,22 +100,19 @@ data class AiComposerSettings(
                 } else {
                     ThinkingLevel.MEDIUM.apiValue
                 }
-                val fallbackPreset = AiWriterTools.presets.first()
                 Result.success(
                     AiComposerSettings(
                         geminiApiKey = obj.optString("geminiApiKey"),
                         geminiModel = resolvedGeminiModel,
                         thinkingLevel = resolvedThinking,
-                        defaultWriterPresetKey = obj.optString("defaultWriterPresetKey").ifBlank { fallbackPreset.key },
-                        defaultWriterContentType = obj.optString("defaultWriterContentType").ifBlank { fallbackPreset.contentType },
-                        defaultWriterTone = obj.optString("defaultWriterTone").ifBlank { fallbackPreset.tone },
-                        defaultWriterGoal = obj.optString("defaultWriterGoal").ifBlank { fallbackPreset.goal },
-                        defaultWriterPov = obj.optString("defaultWriterPov").ifBlank { fallbackPreset.pov },
-                        defaultWriterFormality = obj.optString("defaultWriterFormality").ifBlank { fallbackPreset.formality },
-                        defaultWriterLength = obj.optString("defaultWriterLength").ifBlank { fallbackPreset.length },
-                        defaultWriterStructure = obj.optString("defaultWriterStructure").ifBlank { fallbackPreset.structure },
-                        defaultWriterCta = obj.optString("defaultWriterCta").ifBlank { fallbackPreset.cta },
-                        defaultWriterExamples = obj.optString("defaultWriterExamples").ifBlank { fallbackPreset.examples },
+                        defaultWriterTone = obj.optString("defaultWriterTone").ifBlank { AiWriterTools.DEFAULT_TONE },
+                        defaultWriterGoal = obj.optString("defaultWriterGoal").ifBlank { AiWriterTools.DEFAULT_GOAL },
+                        defaultWriterPov = obj.optString("defaultWriterPov").ifBlank { AiWriterTools.DEFAULT_POV },
+                        defaultWriterFormality = obj.optString("defaultWriterFormality").ifBlank { AiWriterTools.DEFAULT_FORMALITY },
+                        defaultWriterLength = obj.optString("defaultWriterLength").ifBlank { AiWriterTools.DEFAULT_LENGTH },
+                        defaultWriterStructure = obj.optString("defaultWriterStructure").ifBlank { AiWriterTools.DEFAULT_STRUCTURE },
+                        defaultWriterCta = obj.optString("defaultWriterCta").ifBlank { AiWriterTools.DEFAULT_CTA },
+                        defaultWriterExamples = obj.optString("defaultWriterExamples").ifBlank { AiWriterTools.DEFAULT_EXAMPLES },
                         defaultWriterLanguage = obj.optString("defaultWriterLanguage").ifBlank { "Indonesia" },
                         defaultWriterAudience = obj.optString("defaultWriterAudience"),
                         writerPromptTemplate = obj.optString("writerPromptTemplate"),
@@ -146,6 +139,8 @@ data class LocalDraft(
 )
 
 class AppPreferences(private val context: Context) {
+    private val syncPrefs = context.getSharedPreferences("blogger_sync_prefs", Context.MODE_PRIVATE)
+
     companion object {
         val SELECTED_BLOG_ID = stringPreferencesKey("selected_blog_id")
         val AUTO_LOGIN_ENABLED = booleanPreferencesKey("auto_login_enabled")
@@ -160,8 +155,6 @@ class AppPreferences(private val context: Context) {
         private val LEGACY_AI_REASONING_ENABLED = booleanPreferencesKey("ai_reasoning_enabled")
         val AI_CACHED_MODELS_JSON = stringPreferencesKey("ai_cached_models_json")
 
-        val AI_DEF_WRITER_PRESET = stringPreferencesKey("ai_def_writer_preset")
-        val AI_DEF_WRITER_CONTENT_TYPE = stringPreferencesKey("ai_def_writer_content_type")
         val AI_DEF_WRITER_TONE = stringPreferencesKey("ai_def_writer_tone")
         val AI_DEF_WRITER_GOAL = stringPreferencesKey("ai_def_writer_goal")
         val AI_DEF_WRITER_POV = stringPreferencesKey("ai_def_writer_pov")
@@ -196,7 +189,12 @@ class AppPreferences(private val context: Context) {
     }
 
     val selectedBlogId: Flow<String?> = context.dataStore.data.map { prefs ->
-        prefs[SELECTED_BLOG_ID]
+        prefs[SELECTED_BLOG_ID]?.takeIf { it.isNotBlank() }
+            ?: syncPrefs.getString("selected_blog_id", null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun getSelectedBlogIdSync(): String? {
+        return syncPrefs.getString("selected_blog_id", null)?.takeIf { it.isNotBlank() }
     }
 
     val autoLoginEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -245,21 +243,18 @@ class AppPreferences(private val context: Context) {
             if (legacyBool != null) ThinkingLevel.fromLegacyReasoning(legacyBool).apiValue
             else ThinkingLevel.MEDIUM.apiValue
         }
-        val fallbackPreset = AiWriterTools.presets.first()
         return AiComposerSettings(
             geminiApiKey = p[AI_KEY_GEMINI].orEmpty(),
             geminiModel = AiComposerSettings.sanitizeLegacyGeminiModel(p[AI_MODEL_GEMINI].orEmpty().ifBlank { p[AI_MODEL].orEmpty() }),
             thinkingLevel = resolvedThinking,
-            defaultWriterPresetKey = p[AI_DEF_WRITER_PRESET].orEmpty().ifBlank { fallbackPreset.key },
-            defaultWriterContentType = p[AI_DEF_WRITER_CONTENT_TYPE].orEmpty().ifBlank { fallbackPreset.contentType },
-            defaultWriterTone = p[AI_DEF_WRITER_TONE].orEmpty().ifBlank { fallbackPreset.tone },
-            defaultWriterGoal = p[AI_DEF_WRITER_GOAL].orEmpty().ifBlank { fallbackPreset.goal },
-            defaultWriterPov = p[AI_DEF_WRITER_POV].orEmpty().ifBlank { fallbackPreset.pov },
-            defaultWriterFormality = p[AI_DEF_WRITER_FORMALITY].orEmpty().ifBlank { fallbackPreset.formality },
-            defaultWriterLength = p[AI_DEF_WRITER_LENGTH].orEmpty().ifBlank { fallbackPreset.length },
-            defaultWriterStructure = p[AI_DEF_WRITER_STRUCTURE].orEmpty().ifBlank { fallbackPreset.structure },
-            defaultWriterCta = p[AI_DEF_WRITER_CTA].orEmpty().ifBlank { fallbackPreset.cta },
-            defaultWriterExamples = p[AI_DEF_WRITER_EXAMPLES].orEmpty().ifBlank { fallbackPreset.examples },
+            defaultWriterTone = p[AI_DEF_WRITER_TONE].orEmpty().ifBlank { AiWriterTools.DEFAULT_TONE },
+            defaultWriterGoal = p[AI_DEF_WRITER_GOAL].orEmpty().ifBlank { AiWriterTools.DEFAULT_GOAL },
+            defaultWriterPov = p[AI_DEF_WRITER_POV].orEmpty().ifBlank { AiWriterTools.DEFAULT_POV },
+            defaultWriterFormality = p[AI_DEF_WRITER_FORMALITY].orEmpty().ifBlank { AiWriterTools.DEFAULT_FORMALITY },
+            defaultWriterLength = p[AI_DEF_WRITER_LENGTH].orEmpty().ifBlank { AiWriterTools.DEFAULT_LENGTH },
+            defaultWriterStructure = p[AI_DEF_WRITER_STRUCTURE].orEmpty().ifBlank { AiWriterTools.DEFAULT_STRUCTURE },
+            defaultWriterCta = p[AI_DEF_WRITER_CTA].orEmpty().ifBlank { AiWriterTools.DEFAULT_CTA },
+            defaultWriterExamples = p[AI_DEF_WRITER_EXAMPLES].orEmpty().ifBlank { AiWriterTools.DEFAULT_EXAMPLES },
             defaultWriterLanguage = p[AI_DEF_WRITER_LANGUAGE].orEmpty().ifBlank { "Indonesia" },
             defaultWriterAudience = p[AI_DEF_WRITER_AUDIENCE].orEmpty(),
             writerPromptTemplate = p[AI_WRITER_PROMPT_TEMPLATE].orEmpty(),
@@ -277,8 +272,6 @@ class AppPreferences(private val context: Context) {
             prefs[AI_THINKING_LEVEL] = settings.resolvedThinkingLevel().apiValue
             prefs.remove(LEGACY_AI_REASONING_ENABLED)
 
-            prefs[AI_DEF_WRITER_PRESET] = settings.defaultWriterPresetKey
-            prefs[AI_DEF_WRITER_CONTENT_TYPE] = settings.defaultWriterContentType
             prefs[AI_DEF_WRITER_TONE] = settings.defaultWriterTone
             prefs[AI_DEF_WRITER_GOAL] = settings.defaultWriterGoal
             prefs[AI_DEF_WRITER_POV] = settings.defaultWriterPov
@@ -308,9 +301,15 @@ class AppPreferences(private val context: Context) {
     }
 
 
+    fun saveSelectedBlogIdSync(blogId: String) {
+        syncPrefs.edit().putString("selected_blog_id", blogId.trim()).commit()
+    }
+
     suspend fun saveSelectedBlogId(blogId: String) {
+        val clean = blogId.trim()
+        syncPrefs.edit().putString("selected_blog_id", clean).commit()
         context.dataStore.edit { prefs ->
-            prefs[SELECTED_BLOG_ID] = blogId
+            prefs[SELECTED_BLOG_ID] = clean
         }
     }
 
@@ -325,6 +324,7 @@ class AppPreferences(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[AUTO_LOGIN_ENABLED] = false
             prefs.remove(SELECTED_BLOG_ID)
+            syncPrefs.edit().remove("selected_blog_id").commit()
             prefs.remove(DRIVE_MEDIA_FOLDER_ID)
             prefs.remove(ACTIVE_SECTION)
             prefs.remove(DRAFT_TITLE)
@@ -401,4 +401,5 @@ class AppPreferences(private val context: Context) {
             prefs.remove(DRAFT_BLOG_ID)
         }
     }
+
 }
